@@ -17,6 +17,7 @@ function Register() {
     otp: "",
     role: "STUDENT"
   });
+  const [confirmPassword, setConfirmPassword] = useState("");
 
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
@@ -80,6 +81,14 @@ function Register() {
       setErrors({ otp: "OTP is required" });
       return;
     }
+    if (user.password.length < 5) {
+      setErrors({ password: "Password must be at least 5 characters" });
+      return;
+    }
+    if (user.password !== confirmPassword) {
+      setErrors({ confirmPassword: "Passwords do not match" });
+      return;
+    }
 
     setLoading(true);
     try {
@@ -131,7 +140,7 @@ function Register() {
           <form onSubmit={handleSubmit}>
             <div className="form-group">
               <label className="form-label" htmlFor="name">Full name</label>
-              <input id="name" name="name" placeholder="John Doe" value={user.name}
+              <input id="name" name="name" placeholder="Rahul Sharma" value={user.name}
                 onChange={handleChange} required />
               {errors.name && <p className="error">{errors.name}</p>}
             </div>
@@ -166,6 +175,21 @@ function Register() {
               <input id="password" type="password" name="password" placeholder="Create a strong password"
                 value={user.password} onChange={handleChange} required minLength={5} />
               {errors.password && <p className="error">{errors.password}</p>}
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="confirmPassword">Confirm password</label>
+              <input id="confirmPassword" type="password" name="confirmPassword"
+                placeholder="Re-enter your password"
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  if (errors.confirmPassword) {
+                    setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                  }
+                }}
+                required minLength={5} />
+              {errors.confirmPassword && <p className="error">{errors.confirmPassword}</p>}
             </div>
 
             <button type="submit" className="auth-submit-btn" disabled={loading || !otpSent}>
