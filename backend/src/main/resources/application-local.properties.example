@@ -1,0 +1,17 @@
+# Copy this file to application-local.properties and fill in your values.
+# application-local.properties is gitignored and never deployed.
+
+# Gemini API — https://aistudio.google.com/apikey
+gemini.api.key=YOUR_GEMINI_API_KEY
+
+# Local MySQL password (if not using env var SPRING_DATASOURCE_PASSWORD)
+spring.datasource.password=YOUR_MYSQL_PASSWORD
+
+# Local JWT secret (64+ characters recommended)
+jwt.secret=your-local-jwt-secret-at-least-64-characters-long-for-development-only
+
+# Gmail OTP emails
+# 1. Enable 2-Step Verification: https://myaccount.google.com/security
+# 2. Create App Password: https://myaccount.google.com/apppasswords
+spring.mail.username=your-email@gmail.com
+spring.mail.password=YOUR_16_CHAR_APP_PASSWORD
