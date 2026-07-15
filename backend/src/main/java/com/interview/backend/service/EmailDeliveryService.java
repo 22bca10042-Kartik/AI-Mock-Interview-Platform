@@ -46,6 +46,10 @@ public class EmailDeliveryService {
     @Value("${brevo.sender.name:InterviewAI}")
     private String brevoSenderName;
 
+    /** Where replies go (e.g. your Gmail). Brevo From may still show as *.brevosend.com */
+    @Value("${brevo.reply-to.email:}")
+    private String brevoReplyToEmail;
+
     @Value("${spring.mail.username:}")
     private String mailUsername;
 
@@ -105,13 +109,22 @@ public class EmailDeliveryService {
         payload.put("subject", subject);
         payload.put("textContent", body);
 
+        String replyTo = resolveReplyTo();
+        if (StringUtils.hasText(replyTo)) {
+            Map<String, String> reply = new HashMap<>();
+            reply.put("email", replyTo);
+            reply.put("name", brevoSenderName);
+            payload.put("replyTo", reply);
+        }
+
         try {
             restTemplate.postForEntity(
                     BREVO_API_URL,
                     new HttpEntity<>(payload, headers),
                     String.class
             );
-            log.info("OTP email sent via Brevo to {}", to);
+            log.info("OTP email sent via Brevo to {} (replyTo={})", to,
+                    StringUtils.hasText(replyTo) ? replyTo : "none");
         } catch (HttpStatusCodeException e) {
             log.error("Brevo API error: {} {}", e.getStatusCode(), e.getResponseBodyAsString());
             throw new IllegalStateException(
@@ -134,13 +147,24 @@ public class EmailDeliveryService {
             helper.setTo(to);
             helper.setSubject(subject);
             helper.setText(body, false);
-            helper.setReplyTo(trimmed(mailUsername));
+            String replyTo = resolveReplyTo();
+            helper.setReplyTo(StringUtils.hasText(replyTo) ? replyTo : trimmed(mailUsername));
             mailSender.send(message);
             log.info("OTP email sent via SMTP to {}", to);
         } catch (Exception e) {
             log.error("SMTP email failed for {}", to, e);
             throw new IllegalStateException("Failed to send OTP email. " + smtpErrorDetail(e));
         }
+    }
+
+    private String resolveReplyTo() {
+        if (StringUtils.hasText(trimmed(brevoReplyToEmail))) {
+            return trimmed(brevoReplyToEmail);
+        }
+        if (StringUtils.hasText(trimmed(mailUsername))) {
+            return trimmed(mailUsername);
+        }
+        return "";
     }
 
     private String smtpErrorDetail(Exception e) {
