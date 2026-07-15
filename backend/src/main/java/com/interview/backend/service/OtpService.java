@@ -19,7 +19,6 @@ public class OtpService {
     private static final Logger log = LoggerFactory.getLogger(OtpService.class);
     private static final int OTP_EXPIRY_MINUTES = 10;
     private static final int RESEND_COOLDOWN_SECONDS = 60;
-    private static final int MAX_OTP_PER_HOUR = 5;
 
     @Autowired
     private OtpRepository otpRepository;
@@ -33,11 +32,18 @@ public class OtpService {
     @Autowired
     private EmailDomainValidator emailDomainValidator;
 
-    /** When true, OTP is printed in the backend console if email sending fails (local testing). */
+    @Autowired
+    private OtpRateLimiter otpRateLimiter;
+
+    /** When true, OTP email config checks are relaxed for local testing. Rate limits still apply lightly. */
     @Value("${app.otp.dev-mode:false}")
     private boolean otpDevMode;
 
     public OtpResponse sendOtp(String email) {
+        return sendOtp(email, null);
+    }
+
+    public OtpResponse sendOtp(String email, String clientIp) {
         String normalizedEmail = email.trim().toLowerCase();
         emailDomainValidator.requireLegitimateEmail(normalizedEmail);
 
@@ -45,18 +51,24 @@ public class OtpService {
             throw new IllegalArgumentException("Email already registered. Please login.");
         }
 
-        enforceRateLimits(normalizedEmail);
+        enforceRateLimits(normalizedEmail, clientIp);
         String otp = createOtpRecord(normalizedEmail);
-        return sendEmail(
+        OtpResponse response = sendEmail(
                 normalizedEmail,
                 otp,
                 "Your InterviewAI verification code",
                 "Your verification code is: " + otp
         );
+        otpRateLimiter.recordSuccess(normalizedEmail, clientIp);
+        return response;
     }
 
     /** OTP for forgot-password — email must already be registered. */
     public OtpResponse sendPasswordResetOtp(String email) {
+        return sendPasswordResetOtp(email, null);
+    }
+
+    public OtpResponse sendPasswordResetOtp(String email, String clientIp) {
         String normalizedEmail = email.trim().toLowerCase();
         emailDomainValidator.requireLegitimateEmail(normalizedEmail);
 
@@ -64,21 +76,24 @@ public class OtpService {
             throw new IllegalArgumentException("Email does not exist");
         }
 
-        enforceRateLimits(normalizedEmail);
+        enforceRateLimits(normalizedEmail, clientIp);
         String otp = createOtpRecord(normalizedEmail);
-        return sendEmail(
+        OtpResponse response = sendEmail(
                 normalizedEmail,
                 otp,
                 "Your InterviewAI password reset code",
                 "Your password reset code is: " + otp
         );
+        otpRateLimiter.recordSuccess(normalizedEmail, clientIp);
+        return response;
     }
 
-    private void enforceRateLimits(String normalizedEmail) {
+    private void enforceRateLimits(String normalizedEmail, String clientIp) {
         if (!otpDevMode) {
             emailDeliveryService.validateConfiguration();
         }
 
+        // Wait 60 seconds between OTPs for the same email
         otpRepository.findTopByEmailOrderByIdDesc(normalizedEmail).ifPresent(last -> {
             if (last.getCreatedAt() != null) {
                 long secondsSinceLast =
@@ -92,12 +107,17 @@ public class OtpService {
             }
         });
 
+        // Cap spam: max 5 OTPs / email / hour, max 15 / IP / hour
+        otpRateLimiter.checkEmail(normalizedEmail);
+        otpRateLimiter.checkIp(clientIp);
+
+        // Also count DB rows (survives short restarts better than memory alone)
         if (!otpDevMode) {
             long recentCount = otpRepository.countRecentByEmail(
                     normalizedEmail,
                     LocalDateTime.now().minusHours(1)
             );
-            if (recentCount >= MAX_OTP_PER_HOUR) {
+            if (recentCount >= 5) {
                 throw new IllegalArgumentException(
                         "Too many OTP requests. Please try again after an hour."
                 );

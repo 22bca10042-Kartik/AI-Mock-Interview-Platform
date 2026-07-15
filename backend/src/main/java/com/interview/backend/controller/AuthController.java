@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -92,9 +93,10 @@ public class AuthController {
 
     @PostMapping("/send-otp")
     public ResponseEntity<OtpResponse> sendOtp(
-            @Valid @RequestBody SendOtpRequest request) {
+            @Valid @RequestBody SendOtpRequest request,
+            HttpServletRequest httpRequest) {
         try {
-            OtpResponse response = otpService.sendOtp(request.getEmail());
+            OtpResponse response = otpService.sendOtp(request.getEmail(), clientIp(httpRequest));
             return ResponseEntity.ok(response);
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(new OtpResponse(e.getMessage()));
@@ -249,9 +251,10 @@ public class AuthController {
 
     @PostMapping("/forgot-password/send-otp")
     public ResponseEntity<OtpResponse> sendForgotPasswordOtp(
-            @Valid @RequestBody SendOtpRequest request) {
+            @Valid @RequestBody SendOtpRequest request,
+            HttpServletRequest httpRequest) {
         try {
-            return ResponseEntity.ok(otpService.sendPasswordResetOtp(request.getEmail()));
+            return ResponseEntity.ok(otpService.sendPasswordResetOtp(request.getEmail(), clientIp(httpRequest)));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(new OtpResponse(e.getMessage()));
         }
@@ -285,6 +288,18 @@ public class AuthController {
         userRepository.save(user);
 
         return ResponseEntity.ok(Map.of("message", "Password updated. Please sign in with your new password."));
+    }
+
+    private String clientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            return forwarded.split(",")[0].trim();
+        }
+        String realIp = request.getHeader("X-Real-IP");
+        if (realIp != null && !realIp.isBlank()) {
+            return realIp.trim();
+        }
+        return request.getRemoteAddr() == null ? "unknown" : request.getRemoteAddr();
     }
 
     private String generateUniqueReferralCode() {
