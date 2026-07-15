@@ -10,7 +10,6 @@ import {
   Trophy,
   TrendingUp,
   Lightbulb,
-  PlayCircle,
   Zap,
   Target,
   Flame,
@@ -46,19 +45,6 @@ const TIPS = [
 ];
 
 const WEEKLY_GOAL = 3;
-
-function getActiveSession() {
-  if (sessionStorage.getItem("interviewRunning") === "true") {
-    return { label: "Video interview in progress", path: "/interview" };
-  }
-  if (sessionStorage.getItem("textInterviewRunning") === "true") {
-    return { label: "Text practice in progress", path: "/home" };
-  }
-  if (sessionStorage.getItem("codingRunning") === "true") {
-    return { label: "Coding round in progress", path: "/coding" };
-  }
-  return null;
-}
 
 function dayKey(date) {
   const d = new Date(date);
@@ -222,7 +208,6 @@ function Dashboard() {
     weekCount: 0,
     byType: { LIVE_VIDEO: 0, TEXT_PRACTICE: 0, CODING: 0 },
   });
-  const [activeSession, setActiveSession] = useState(getActiveSession);
   const tipIndex = new Date().getDate() % TIPS.length;
 
   const recent = interviews.slice(0, 4);
@@ -248,11 +233,6 @@ function Dashboard() {
         setStats(computeStats(data));
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    const interval = setInterval(() => setActiveSession(getActiveSession()), 500);
-    return () => clearInterval(interval);
   }, []);
 
   return (
@@ -387,21 +367,6 @@ function Dashboard() {
           </div>
         </div>
       </div>
-
-      {activeSession && (
-        <button
-          type="button"
-          className="dashboard-continue-banner"
-          onClick={() => navigate(activeSession.path)}
-        >
-          <PlayCircle size={22} />
-          <span>
-            <strong>{activeSession.label}</strong>
-            <small>Pick up where you left off</small>
-          </span>
-          <ArrowRight size={18} />
-        </button>
-      )}
 
       <div className="dashboard-two-col">
         <div className="dashboard-panel">
