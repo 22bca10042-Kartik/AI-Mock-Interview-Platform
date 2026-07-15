@@ -12,6 +12,15 @@ public class LiveInterviewTurnRequest {
     private int timeRemainingSeconds;
     private String candidateAnswer;
     private List<ConversationMessage> conversation;
+    private String candidateName;
+
+    public String getCandidateName() {
+        return candidateName;
+    }
+
+    public void setCandidateName(String candidateName) {
+        this.candidateName = candidateName;
+    }
 
     public String getEmail() {
         return email;

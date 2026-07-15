@@ -19,4 +19,6 @@ public interface InterviewRepository
 
     Optional<Interview> findTopByEmailAndInterviewTypeAndReportIsNullOrderByInterviewDateDesc(
             String email, String interviewType);
+
+    void deleteByEmail(String email);
 }

@@ -24,3 +24,13 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Database backups (contain user data — never push to GitHub)
+*.sql
+railway-backup.sql
+*-backup.sql
+
+# Local TTS test outputs
+backend/tts-*.mp3
+*.mp3
+

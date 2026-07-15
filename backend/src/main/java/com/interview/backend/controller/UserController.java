@@ -1,28 +1,25 @@
 package com.interview.backend.controller;
 
-import com.interview.backend.dto.LoginRequest;
-import com.interview.backend.entity.User;
-import com.interview.backend.service.UserService;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
+/**
+ * Legacy plaintext auth endpoints — disabled. Use /auth/register and /auth/login.
+ */
 @RestController
 @RequestMapping("/users")
 public class UserController {
 
-    @Autowired
-    private UserService userService;
-
     @PostMapping("/register")
-    public User registerUser(@RequestBody User user) {
-        return userService.registerUser(user);
+    public void registerDisabled() {
+        throw new ResponseStatusException(HttpStatus.GONE,
+                "This endpoint is retired. Use POST /auth/register");
     }
 
     @PostMapping("/login")
-    public String login(@RequestBody LoginRequest request) {
-        return userService.loginUser(
-                request.getEmail(),
-                request.getPassword()
-        );
+    public void loginDisabled() {
+        throw new ResponseStatusException(HttpStatus.GONE,
+                "This endpoint is retired. Use POST /auth/login");
     }
 }

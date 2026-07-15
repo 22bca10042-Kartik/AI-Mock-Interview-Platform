@@ -21,18 +21,21 @@ import {
   Calendar,
   Briefcase,
   MapPin,
+  Crown,
 } from "lucide-react";
 import { BRAND_TAGLINE } from "../config/brand";
 import AppLayout from "../components/AppLayout";
+import ReferralShareCard from "../components/ReferralShareCard";
 import { useProfile } from "../hooks/useProfile";
+import { usePlanAccess } from "../hooks/usePlanAccess";
 import { getDisplayName, getPhotoUrl } from "../services/userService";
 import { getMyInterviews, interviewTypeLabel } from "../services/historyService";
 
 const QUICK_START = [
-  { id: "video", label: "Video Interview", icon: Video, path: "/interview", tone: "video" },
-  { id: "text", label: "Text Practice", icon: Mic, path: "/home", tone: "text" },
-  { id: "coding", label: "Coding Round", icon: Code, path: "/coding", tone: "coding" },
-  { id: "resume", label: "Resume Scan", icon: FileText, path: "/resume", tone: "resume" },
+  { id: "text", label: "Text Practice", hint: "Chat-style mock interview", icon: Mic, path: "/home", feature: "textInterview", proOnly: false },
+  { id: "coding", label: "Coding Round", hint: "Timed coding problems", icon: Code, path: "/coding", feature: "coding", proOnly: false },
+  { id: "resume", label: "Resume Scan", hint: "AI resume feedback", icon: FileText, path: "/resume", feature: "resume", proOnly: false },
+  { id: "video", label: "Video Interview", hint: "Live proctor-style session", icon: Video, path: "/interview", feature: "videoInterview", proOnly: true },
 ];
 
 const TIPS = [
@@ -206,6 +209,7 @@ function scoreBadgeClass(score) {
 function Dashboard() {
   const navigate = useNavigate();
   const { user } = useProfile();
+  const { can, owner, pro, remaining, limits, status, loading: planLoading } = usePlanAccess();
   const displayName = getDisplayName(user);
   const photoUrl = getPhotoUrl(user?.profilePhotoUrl);
   const completion = user?.profileCompletion ?? 0;
@@ -262,7 +266,7 @@ function Dashboard() {
               {(displayName[0] || "U").toUpperCase()}
             </div>
           )}
-          <div>
+          <div className="dashboard-hero-copy">
             <h1>Welcome back, {displayName}</h1>
             <p>{BRAND_TAGLINE} — your interview command center.</p>
             {user?.jobTitle && (
@@ -279,6 +283,69 @@ function Dashboard() {
               </p>
             )}
           </div>
+        </div>
+
+        <div className="dashboard-hero-aside">
+          {(owner || pro) && (
+            <div className="plan-status-card">
+              <Crown size={18} />
+              <div>
+                <strong>{owner ? "Owner access" : "Career Pro"}</strong>
+                <span>{owner ? "Free forever · all features unlocked" : "Unlimited practice active"}</span>
+              </div>
+            </div>
+          )}
+          {!owner && !pro && remaining && (
+            <div className="usage-meter-card">
+              <div className="usage-meter-head">
+                <span className="usage-meter-plan">Free Starter</span>
+                <button type="button" className="usage-meter-upgrade" onClick={() => navigate("/pricing")}>
+                  Upgrade
+                </button>
+              </div>
+              <div className="usage-meter-grid usage-meter-grid-row">
+                {[
+                  {
+                    key: "text",
+                    label: "Text",
+                    left: remaining.textInterviews ?? 0,
+                    max: limits?.textInterviews ?? 2,
+                  },
+                  {
+                    key: "coding",
+                    label: "Coding",
+                    left: remaining.codingSessions ?? 0,
+                    max: limits?.codingSessions ?? 1,
+                  },
+                  {
+                    key: "resume",
+                    label: "Resume",
+                    left: remaining.resumeScans ?? 0,
+                    max: limits?.resumeScans ?? 1,
+                  },
+                ].map((row) => {
+                  const used = Math.max(0, row.max - row.left);
+                  const pct = row.max > 0 ? Math.min(100, (used / row.max) * 100) : 100;
+                  return (
+                    <div key={row.key} className="usage-meter-row">
+                      <div className="usage-meter-row-top">
+                        <span>{row.label}</span>
+                        <strong>
+                          {row.left}/{row.max} left
+                        </strong>
+                      </div>
+                      <div className="usage-meter-track">
+                        <div
+                          className={`usage-meter-fill${row.left === 0 ? " empty" : ""}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -342,18 +409,35 @@ function Dashboard() {
             <Zap size={18} />
             <h3>Quick start</h3>
           </div>
-          <div className="dashboard-quick-grid">
+          <div className="qs-list">
             {QUICK_START.map((item) => {
               const Icon = item.icon;
+              const allowed = planLoading ? !!(pro || owner) || can(item.feature) : can(item.feature);
+              const statusLabel = planLoading
+                ? "…"
+                : allowed
+                  ? "Available"
+                  : item.proOnly
+                    ? "Pro required"
+                    : "Quota used";
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className={`dashboard-quick-btn tone-${item.tone}`}
-                  onClick={() => navigate(item.path)}
+                  className={`qs-item${allowed || planLoading ? " is-open" : " is-locked"}`}
+                  onClick={() => navigate(allowed ? item.path : "/pricing")}
                 >
-                  <Icon size={20} />
-                  <span>{item.label}</span>
+                  <span className="qs-item-icon">
+                    <Icon size={18} />
+                  </span>
+                  <span className="qs-item-body">
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </span>
+                  <span className={`qs-item-status${allowed || planLoading ? " open" : item.proOnly ? " pro" : " quota"}`}>
+                    {statusLabel}
+                  </span>
+                  <ChevronRight size={16} className="qs-item-arrow" />
                 </button>
               );
             })}
@@ -364,7 +448,7 @@ function Dashboard() {
           </div>
         </div>
 
-        <div className="dashboard-panel">
+        <div className="dashboard-panel dashboard-panel-recommend">
           <div className="dashboard-panel-header">
             <Target size={18} />
             <h3>Recommended next step</h3>
@@ -372,7 +456,26 @@ function Dashboard() {
           <button
             type="button"
             className="dashboard-recommend-card"
-            onClick={() => navigate(recommendation.path)}
+            onClick={() => {
+              const path = recommendation.path;
+              if (path === "/interview" && !can("videoInterview")) {
+                navigate("/pricing");
+                return;
+              }
+              if (path === "/coding" && !can("coding")) {
+                navigate("/pricing");
+                return;
+              }
+              if (path === "/resume" && !can("resume")) {
+                navigate("/pricing");
+                return;
+              }
+              if (path === "/home" && !can("textInterview")) {
+                navigate("/pricing");
+                return;
+              }
+              navigate(path);
+            }}
           >
             <div className="dashboard-recommend-icon">
               <RecIcon size={22} />
@@ -397,6 +500,55 @@ function Dashboard() {
                 style={{ width: `${weekProgress}%` }}
               />
             </div>
+          </div>
+
+          <div className="dashboard-checklist">
+            <div className="dashboard-checklist-head">Prep checklist</div>
+            <ul>
+              {[
+                {
+                  id: "profile",
+                  label: "Profile at least 70% complete",
+                  done: completion >= 70,
+                  action: () => navigate("/profile"),
+                },
+                {
+                  id: "text",
+                  label: "Complete a text practice",
+                  done: (stats.byType.TEXT_PRACTICE || 0) > 0,
+                  action: () => navigate(can("textInterview") ? "/home" : "/pricing"),
+                },
+                {
+                  id: "coding",
+                  label: "Finish one coding round",
+                  done: (stats.byType.CODING || 0) > 0,
+                  action: () => navigate(can("coding") ? "/coding" : "/pricing"),
+                },
+                {
+                  id: "resume",
+                  label: "Run a resume AI scan",
+                  done: (status?.used?.resumeScans ?? 0) > 0,
+                  action: () => navigate(can("resume") ? "/resume" : "/pricing"),
+                },
+                {
+                  id: "video",
+                  label: "Try a live video interview",
+                  done: (stats.byType.LIVE_VIDEO || 0) > 0,
+                  action: () => navigate(can("videoInterview") ? "/interview" : "/pricing"),
+                },
+              ].map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    className={`dashboard-check-item${item.done ? " done" : ""}`}
+                    onClick={item.action}
+                  >
+                    <span className="dashboard-check-mark">{item.done ? "✓" : ""}</span>
+                    <span>{item.label}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
       </div>
@@ -516,6 +668,10 @@ function Dashboard() {
           </ul>
         )}
       </div>
+
+      <ReferralShareCard
+        referralCode={status?.referralCode || user?.referralCode || user?.planStatus?.referralCode}
+      />
     </AppLayout>
   );
 }

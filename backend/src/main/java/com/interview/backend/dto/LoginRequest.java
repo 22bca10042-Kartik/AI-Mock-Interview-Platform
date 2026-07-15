@@ -1,16 +1,26 @@
 package com.interview.backend.dto;
 
-import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 
 public class LoginRequest {
 
-    @NotBlank(message = "Email is required")
-    @Email(message = "Invalid Email")
+    /** Email or username */
+    @NotBlank(message = "Email or username is required")
     private String email;
 
     @NotBlank(message = "Password is required")
     private String password;
+
+    /** Persistent browser id — prevents free-tier farming across emails on one device. */
+    private String deviceId;
+
+    public String getDeviceId() {
+        return deviceId;
+    }
+
+    public void setDeviceId(String deviceId) {
+        this.deviceId = deviceId;
+    }
 
     public String getEmail() {
         return email;

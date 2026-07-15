@@ -25,10 +25,35 @@ function extractScore(text) {
 }
 
 function getScoreColor(score) {
-  if (score >= 8) return { ring: "#22c55e", bg: "#f0fdf4", label: "Excellent" };
-  if (score >= 6) return { ring: "#6366f1", bg: "#eef2ff", label: "Good" };
-  if (score >= 4) return { ring: "#f59e0b", bg: "#fffbeb", label: "Fair" };
-  return { ring: "#ef4444", bg: "#fef2f2", label: "Needs Work" };
+  const dark =
+    typeof document !== "undefined" &&
+    document.documentElement.getAttribute("data-theme") === "dark";
+  if (score >= 8) {
+    return {
+      ring: "#22c55e",
+      bg: dark ? "#052e16" : "#f0fdf4",
+      label: "Excellent",
+    };
+  }
+  if (score >= 6) {
+    return {
+      ring: "#818cf8",
+      bg: dark ? "#312e81" : "#eef2ff",
+      label: "Good",
+    };
+  }
+  if (score >= 4) {
+    return {
+      ring: "#f59e0b",
+      bg: dark ? "#451a03" : "#fffbeb",
+      label: "Fair",
+    };
+  }
+  return {
+    ring: "#ef4444",
+    bg: dark ? "#450a0a" : "#fef2f2",
+    label: "Needs Work",
+  };
 }
 
 function getSectionIcon(title) {

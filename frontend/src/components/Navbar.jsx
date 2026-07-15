@@ -1,8 +1,9 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState, useEffect, useRef } from "react";
-import { Sparkles, LogOut, User, ChevronDown } from "lucide-react";
+import { Sparkles, LogOut, User, ChevronDown, Crown, LayoutDashboard, ClipboardCheck } from "lucide-react";
 import { BRAND_NAME } from "../config/brand";
 import { getDisplayName, getPhotoUrl, getStoredUser } from "../services/userService";
+import { fetchNewPaymentCount } from "../services/billingService";
 import ThemeToggle from "./ThemeToggle";
 
 function Navbar() {
@@ -12,7 +13,10 @@ function Navbar() {
   );
   const [user, setUser] = useState(getStoredUser);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
   const menuRef = useRef(null);
+  const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -40,9 +44,36 @@ function Navbar() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const navigate = useNavigate();
   const displayName = getDisplayName(user);
   const photoUrl = getPhotoUrl(user?.profilePhotoUrl);
+  const onDashboard = location.pathname.startsWith("/dashboard");
+  const onApprovals = location.pathname.startsWith("/payment-approvals");
+  const isOwner = !!user?.owner;
+
+  useEffect(() => {
+    if (!isOwner || !localStorage.getItem("token")) {
+      setPendingCount(0);
+      return;
+    }
+    let cancelled = false;
+    const loadCount = async () => {
+      try {
+        const data = await fetchNewPaymentCount();
+        if (!cancelled) setPendingCount(Number(data.count) || 0);
+      } catch {
+        if (!cancelled) setPendingCount(0);
+      }
+    };
+    loadCount();
+    const t = setInterval(loadCount, 30000);
+    const onFocus = () => loadCount();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [isOwner, location.pathname]);
 
   const logout = () => {
     if (
@@ -67,6 +98,37 @@ function Navbar() {
       </Link>
 
       <div className="nav-links">
+        <Link
+          to="/dashboard"
+          className={`nav-link nav-dashboard-btn${onDashboard ? " active" : ""}${
+            interviewRunning ? " disabled" : ""
+          }`}
+          onClick={(e) => {
+            if (interviewRunning) {
+              e.preventDefault();
+              alert("Finish the interview before leaving.");
+            }
+          }}
+        >
+          <LayoutDashboard size={16} />
+          Dashboard
+        </Link>
+
+        {isOwner && (
+          <Link
+            to="/payment-approvals"
+            className={`nav-link nav-approvals-btn${onApprovals ? " active" : ""}`}
+          >
+            <ClipboardCheck size={16} />
+            Payment approvals
+            {pendingCount > 0 && (
+              <span className="nav-notif-badge" aria-label={`${pendingCount} new`}>
+                {pendingCount > 99 ? "99+" : pendingCount}
+              </span>
+            )}
+          </Link>
+        )}
+
         <ThemeToggle />
         <div className="nav-user-menu" ref={menuRef}>
           <button
@@ -83,6 +145,7 @@ function Navbar() {
               </div>
             )}
             <span className="nav-user-name">{displayName}</span>
+            {(user?.pro || user?.owner) && <span className="nav-pro-pill">PRO</span>}
             <ChevronDown size={16} className={`nav-chevron${menuOpen ? " open" : ""}`} />
           </button>
 
@@ -91,14 +154,15 @@ function Navbar() {
               <div className="nav-dropdown-header">
                 <strong>{displayName}</strong>
                 <span>{user?.email}</span>
+                {user?.owner && <span className="nav-owner-tag">Owner · free Career Pro</span>}
               </div>
-              <Link
-                to="/profile"
-                className="nav-dropdown-item"
-                onClick={() => setMenuOpen(false)}
-              >
+              <Link to="/profile" className="nav-dropdown-item" onClick={() => setMenuOpen(false)}>
                 <User size={16} />
                 Profile &amp; Settings
+              </Link>
+              <Link to="/pricing" className="nav-dropdown-item" onClick={() => setMenuOpen(false)}>
+                <Crown size={16} />
+                {user?.pro || user?.owner ? "Manage plan" : "Upgrade to Pro"}
               </Link>
               <div className="nav-dropdown-divider" />
               <button

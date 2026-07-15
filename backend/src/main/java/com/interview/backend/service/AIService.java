@@ -23,13 +23,16 @@ public class AIService {
     private RestTemplate restTemplate;
 
     public String generateQuestions(
+            String company,
             String role,
             String difficulty,
             int count) {
 
         String prompt =
                 "Generate exactly " + count + " " + difficulty +
-                " level technical interview questions for a " + role + " position.\n" +
+                " level technical interview questions for a " + role +
+                " position at " + company + ".\n" +
+                "Style the questions like that company's interview bar where appropriate.\n" +
                 "Return only numbered questions, one per line. No extra commentary.";
 
         return callAI(prompt);
@@ -175,14 +178,19 @@ public class AIService {
             String company,
             String role,
             String difficulty,
-            int durationMinutes) {
+            int durationMinutes,
+            String candidateName) {
 
         int targetQuestions = questionCountForDuration(durationMinutes);
         int codingSlots = Math.max(1, targetQuestions / 3);
+        String name = (candidateName != null && !candidateName.isBlank())
+                ? candidateName.trim()
+                : "there";
 
         String prompt = """
                 You are a senior hiring manager at %s conducting a LIVE %d-minute video interview for a %s role (%s difficulty).
                 This is a real-time video call — you speak aloud and the candidate answers by voice (no typing for theory questions).
+                The candidate's real name is: %s
 
                 TIME PLAN for this %d-minute session:
                 - Target ~%d main topics/questions total so the interview finishes naturally before time runs out.
@@ -191,22 +199,31 @@ public class AIService {
                 - Final 3 minutes: wrap-up only — thank candidate, ask if they have questions, close professionally.
                 - Pace yourself: do NOT rush all questions in the first half.
 
-                Start now. Greet warmly, say this is a %d-minute session, then ask your FIRST opening question.
+                Start now. Speak naturally like a real interviewer on a video call.
+                Greet %s by name, introduce yourself as Alex (hiring manager at %s),
+                mention this is a %d-minute interview for the %s role, then ask your FIRST opening question.
+
+                CRITICAL for SPEAK:
+                - Write real spoken words only. Do NOT use brackets, placeholders, or templates.
+                - NEVER write [candidate name], [name], [My name], [position], [company], or any square-bracket tags.
+                - Use the real name "%s" when greeting.
+                - Example of good SPEAK: "Hi %s, thanks for joining today. I'm Alex, the hiring manager at Google for this Software Engineer interview. We'll talk for about 30 minutes. To start, could you briefly walk me through your background?"
 
                 Respond in EXACTLY this format (no other text):
 
                 SPEAK:
-                [2-4 sentences aloud — greeting + first question]
+                Your actual greeting and first question in natural sentences.
 
                 TYPE:
                 theory
 
                 END:
                 no
-                """.formatted(company, durationMinutes, role, difficulty,
-                durationMinutes, targetQuestions, codingSlots, durationMinutes);
+                """.formatted(company, durationMinutes, role, difficulty, name,
+                durationMinutes, targetQuestions, codingSlots, name, company, durationMinutes, role,
+                name, name);
 
-        return parseLiveResponse(callAI(prompt));
+        return sanitizeLiveSpeak(parseLiveResponse(callAI(prompt)), name);
     }
 
     public LiveInterviewResponse processLiveTurn(
@@ -216,7 +233,8 @@ public class AIService {
             int durationMinutes,
             int timeRemainingSeconds,
             String candidateAnswer,
-            List<ConversationMessage> conversation) {
+            List<ConversationMessage> conversation,
+            String candidateName) {
 
         int minutesLeft = Math.max(0, timeRemainingSeconds / 60);
         boolean timeLow = timeRemainingSeconds <= 120;
@@ -224,11 +242,15 @@ public class AIService {
         int targetQuestions = questionCountForDuration(durationMinutes);
         int candidateTurns = countCandidateTurns(conversation);
         String pacing = buildPacingGuide(durationMinutes, timeRemainingSeconds, conversation);
+        String name = (candidateName != null && !candidateName.isBlank())
+                ? candidateName.trim()
+                : "there";
 
         StringBuilder prompt = new StringBuilder();
         prompt.append("You are a senior hiring manager at ").append(company);
         prompt.append(" conducting a LIVE video interview for ").append(role);
         prompt.append(" (").append(difficulty).append(" difficulty).\n");
+        prompt.append("Candidate's name: ").append(name).append("\n");
         prompt.append(pacing).append("\n");
         prompt.append("Candidate answers so far: ").append(candidateTurns);
         prompt.append(" / ~").append(targetQuestions).append(" target topics.\n\n");
@@ -260,6 +282,7 @@ public class AIService {
         prompt.append("""
                 Behave like a REAL live interviewer on a video call:
                 - Acknowledge what they said naturally (1-2 sentences). React to their actual words.
+                - Never use brackets or placeholders like [candidate name], [name], [company], [position] in SPEAK — only real sentences.
                 - If they said "I don't know" or similar, do NOT repeat the same question. Simplify, give a hint, or move on.
                 - If partial answer, brief follow-up OR transition to next topic.
                 - For theory/behavioral: candidate speaks — never ask them to type.
@@ -272,7 +295,7 @@ public class AIService {
                 Respond in EXACTLY this format:
 
                 SPEAK:
-                [What you say aloud next]
+                What you say aloud next (real sentences, no brackets)
 
                 TYPE:
                 theory or coding
@@ -293,10 +316,33 @@ public class AIService {
             prompt.append("\nIMPORTANT: Set END: no — the interview still has plenty of time. Do NOT end early.\n");
         }
 
-        LiveInterviewResponse response = parseLiveResponse(callAI(prompt.toString()));
+        LiveInterviewResponse response = sanitizeLiveSpeak(
+                parseLiveResponse(callAI(prompt.toString())), name);
         if (timeRemainingSeconds > 60) {
             response.setShouldEnd(false);
         }
+        return response;
+    }
+
+    private LiveInterviewResponse sanitizeLiveSpeak(LiveInterviewResponse response, String candidateName) {
+        if (response == null) return null;
+        String name = (candidateName != null && !candidateName.isBlank()) ? candidateName.trim() : "there";
+        String speak = response.getMessage();
+        if (speak == null || speak.isBlank()) return response;
+
+        speak = speak
+                .replaceAll("(?i)\\[\\s*candidate[\\s_-]*name\\s*\\]", name)
+                .replaceAll("(?i)\\[\\s*your[\\s_-]*name\\s*\\]", name)
+                .replaceAll("(?i)\\[\\s*name\\s*\\]", name)
+                .replaceAll("(?i)\\[\\s*my[\\s_-]*name\\s*\\]", "Alex")
+                .replaceAll("(?i)\\[\\s*interviewer[\\s_-]*name\\s*\\]", "Alex")
+                .replaceAll("(?i)\\[\\s*company\\s*\\]", "the company")
+                .replaceAll("(?i)\\[\\s*position\\s*\\]", "this role")
+                .replaceAll("(?i)\\[\\s*role\\s*\\]", "this role")
+                .replaceAll("\\[[^\\]]{1,40}\\]", "")
+                .replaceAll("\\s{2,}", " ")
+                .trim();
+        response.setMessage(speak);
         return response;
     }
 

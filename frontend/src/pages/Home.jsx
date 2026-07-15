@@ -1,7 +1,20 @@
 import AppLayout from "../components/AppLayout";
 import AIReport from "../components/AIReport";
+import { FeaturePageGate } from "../components/FeatureLock";
+import { usePlanAccess } from "../hooks/usePlanAccess";
 import { BRAND_NAME, BRAND_DESCRIPTION } from "../config/brand";
+import {
+  COMPANIES,
+  FREE_TEXT_MAX_QUESTIONS,
+  isTopTierCompany,
+} from "../config/companies";
 import { authFetch, readApiResponse } from "../services/api";
+import {
+  isLabelText,
+  labelTextError,
+  parseNumberedQuestions,
+  sanitizeLabelInput,
+} from "../utils/interviewInput";
 import { useNavigate } from "react-router-dom";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -13,7 +26,7 @@ import {
   ChevronLeft,
   ChevronRight,
   SkipForward,
-  Send
+  Send,
 } from "lucide-react";
 import {
   clearSessionStorage,
@@ -31,6 +44,11 @@ const savedTextSession = hydrateSession({
 });
 
 function Home() {
+  const { can, loading: planLoading, pro, owner, limits } = usePlanAccess();
+  const isProUser = !!(pro || owner);
+  const maxQuestions = isProUser
+    ? 20
+    : limits?.textMaxQuestions || FREE_TEXT_MAX_QUESTIONS;
   const listeningRef = useRef(false);
   const [questionCount, setQuestionCount] = useState(savedTextSession?.questionCount ?? "");
   const [submitted, setSubmitted] = useState(savedTextSession?.submitted ?? false);
@@ -43,6 +61,8 @@ function Home() {
   const [difficulty, setDifficulty] = useState(savedTextSession?.difficulty ?? "Easy");
   const navigate = useNavigate();
   const [role, setRole] = useState(savedTextSession?.role ?? "");
+  const [company, setCompany] = useState(savedTextSession?.company ?? "TCS");
+  const [customCompany, setCustomCompany] = useState(savedTextSession?.customCompany ?? "");
   const [loading, setLoading] = useState(false);
   const [questionList, setQuestionList] = useState(savedTextSession?.questionList ?? []);
   const [currentQuestion, setCurrentQuestion] = useState(savedTextSession?.currentQuestion ?? 0);
@@ -52,7 +72,7 @@ function Home() {
 
   useEffect(() => {
     const token = localStorage.getItem("token");
-    if (!token) navigate("/");
+    if (!token) navigate("/login");
   }, []);
 
   useEffect(() => {
@@ -84,6 +104,8 @@ function Home() {
 
     writeSession(TEXT_SESSION_KEY, {
       role,
+      company,
+      customCompany,
       difficulty,
       questionCount,
       questionList,
@@ -103,6 +125,8 @@ function Home() {
     }
   }, [
     role,
+    company,
+    customCompany,
     difficulty,
     questionCount,
     questionList,
@@ -115,6 +139,11 @@ function Home() {
     report,
   ]);
 
+  const resolveCompany = () => {
+    if (company === "Other") return customCompany.trim();
+    return company.trim();
+  };
+
   const generateQuestions = async () => {
     setReport("");
     setSubmitted(false);
@@ -126,8 +155,31 @@ function Home() {
       setFormError("Please enter a target role.");
       return;
     }
-    if (!questionCount || questionCount < 1) {
+    if (!isLabelText(role)) {
+      setFormError(labelTextError("Target role"));
+      return;
+    }
+    const selectedCompany = resolveCompany();
+    if (!selectedCompany) {
+      setFormError("Please choose a company.");
+      return;
+    }
+    if (!isLabelText(selectedCompany)) {
+      setFormError(labelTextError("Company name"));
+      return;
+    }
+    if (!isProUser && isTopTierCompany(selectedCompany)) {
+      setFormError(
+        "Top-tier companies (Google, Amazon, Meta, etc.) need Career Pro. Pick a service company on Free, or upgrade."
+      );
+      return;
+    }
+    if (!questionCount || Number(questionCount) < 1) {
       setFormError("Please enter the number of questions (at least 1).");
+      return;
+    }
+    if (!isProUser && Number(questionCount) > maxQuestions) {
+      setFormError(`Free plan allows up to ${maxQuestions} questions. Upgrade to Pro for more.`);
       return;
     }
 
@@ -138,6 +190,7 @@ function Home() {
         body: JSON.stringify({
           email: localStorage.getItem("email"),
           role,
+          company: selectedCompany,
           difficulty,
           questionCount: Number(questionCount),
         }),
@@ -150,7 +203,7 @@ function Home() {
         return;
       }
 
-      const list = data.split("\n").filter((q) => q.trim() !== "");
+      const list = parseNumberedQuestions(data, Number(questionCount));
       if (list.length === 0) {
         setFormError("No questions returned. Check your Gemini API key and try again.");
         setLoading(false);
@@ -160,7 +213,7 @@ function Home() {
       setQuestionList(list);
       sessionStorage.setItem(TEXT_SESSION_FLAG, "true");
       setCurrentQuestion(0);
-      setTimeLeft(Number(questionCount) * 360);
+      setTimeLeft(list.length * 360);
     } catch (error) {
       console.error(error);
       setFormError(
@@ -301,6 +354,7 @@ function Home() {
 
   return (
     <AppLayout>
+      <FeaturePageGate allowed={can("textInterview")} featureKey="textInterview" loading={planLoading}>
       {interviewActive && (
         <div className="alert alert-warning">
           <AlertTriangle size={18} />
@@ -326,6 +380,16 @@ function Home() {
 
       {!interviewActive && !report && (
         <div className="setup-card">
+          {!isProUser && (
+            <p className="form-hint" style={{ marginBottom: "0.85rem" }}>
+              Free plan: up to <strong>{maxQuestions} questions</strong> · service companies only
+              (TCS, Infosys, Wipro…). Top-tier + more questions need{" "}
+              <button type="button" className="link-btn" onClick={() => navigate("/pricing")}>
+                Career Pro
+              </button>
+              .
+            </p>
+          )}
           <div className="form-row">
             <div className="form-group">
               <label className="form-label" htmlFor="role">Target Role</label>
@@ -334,9 +398,39 @@ function Home() {
                 type="text"
                 placeholder="e.g. Frontend Developer"
                 value={role}
-                onChange={(e) => setRole(e.target.value)}
+                onChange={(e) => setRole(sanitizeLabelInput(e.target.value))}
               />
             </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="company">Company</label>
+              <select
+                id="company"
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+              >
+                {COMPANIES.map((c) => (
+                  <option
+                    key={c.name}
+                    value={c.name}
+                    disabled={!isProUser && c.topTier}
+                  >
+                    {c.name}{!isProUser && c.topTier ? " (Pro)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {company === "Other" && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="customCompany">Company name</label>
+                <input
+                  id="customCompany"
+                  type="text"
+                  placeholder="Enter company name"
+                  value={customCompany}
+                  onChange={(e) => setCustomCompany(sanitizeLabelInput(e.target.value))}
+                />
+              </div>
+            )}
             <div className="form-group">
               <label className="form-label" htmlFor="difficulty">Difficulty</label>
               <select
@@ -355,11 +449,14 @@ function Home() {
                 id="count"
                 type="number"
                 min="1"
-                max="20"
+                max={maxQuestions}
                 value={questionCount}
                 onChange={(e) => setQuestionCount(e.target.value)}
-                placeholder="e.g. 5"
+                placeholder={`1–${maxQuestions}`}
               />
+              {!isProUser && (
+                <p className="form-hint">Free max: {maxQuestions}</p>
+              )}
             </div>
           </div>
 
@@ -467,6 +564,7 @@ function Home() {
           </div>
         )}
       </div>
+      </FeaturePageGate>
     </AppLayout>
   );
 }

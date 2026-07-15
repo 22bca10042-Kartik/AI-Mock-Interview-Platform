@@ -1,10 +1,16 @@
 import { useState, useRef } from "react";
-import { Upload, FileText, Search, MessageSquare, CheckCircle, AlertTriangle } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Upload, FileText, Search, MessageSquare, CheckCircle, AlertTriangle, Crown } from "lucide-react";
 import AppLayout from "../components/AppLayout";
 import AIReport from "../components/AIReport";
+import { FeaturePageGate } from "../components/FeatureLock";
+import { usePlanAccess } from "../hooks/usePlanAccess";
 import { authFetch, readApiResponse } from "../services/api";
 
 function Resume() {
+  const { can, loading: planLoading, pro, owner } = usePlanAccess();
+  const isProUser = !!(pro || owner);
+  const navigate = useNavigate();
   const [file, setFile] = useState(null);
   const [result, setResult] = useState("");
   const [reportType, setReportType] = useState("resume");
@@ -105,13 +111,18 @@ function Resume() {
 
   return (
     <AppLayout>
+      <FeaturePageGate allowed={can("resume")} featureKey="resume" loading={planLoading}>
       <div className="page-header">
         <span className="page-badge">
           <FileText size={12} />
           Resume
         </span>
         <h1>Resume Analyzer</h1>
-        <p>Upload your resume for AI-powered analysis and personalized interview questions.</p>
+        <p>
+          {isProUser
+            ? "Upload your resume for AI-powered analysis and personalized interview questions."
+            : "Free plan: upload and analyze your resume. Interview questions from your resume are Career Pro only."}
+        </p>
       </div>
 
       <div
@@ -162,10 +173,22 @@ function Resume() {
           <Search size={18} />
           Analyze Resume
         </button>
-        <button className="btn-secondary" onClick={resumeInterview} disabled={loading}>
-          <MessageSquare size={18} />
-          Generate Interview Questions
-        </button>
+        {isProUser ? (
+          <button className="btn-secondary" onClick={resumeInterview} disabled={loading}>
+            <MessageSquare size={18} />
+            Generate Interview Questions
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => navigate("/pricing")}
+            title="Resume interview questions need Career Pro"
+          >
+            <Crown size={18} />
+            Interview Qs — Pro
+          </button>
+        )}
       </div>
 
       {loading && !result && (
@@ -182,6 +205,7 @@ function Resume() {
       {result && !loading && (
         <AIReport content={result} type={reportType} />
       )}
+      </FeaturePageGate>
     </AppLayout>
   );
 }

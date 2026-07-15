@@ -1,9 +1,12 @@
 package com.interview.backend.controller;
 
 import com.interview.backend.dto.CodingRequest;
+import com.interview.backend.plan.PlanFeature;
 import com.interview.backend.security.AuthHelper;
 import com.interview.backend.service.CodingService;
 import com.interview.backend.service.InterviewHistoryService;
+import com.interview.backend.service.PlanService;
+import com.interview.backend.util.InterviewInputValidator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,13 +23,25 @@ public class CodingController {
     @Autowired
     private AuthHelper authHelper;
 
+    @Autowired
+    private PlanService planService;
+
     @PostMapping("/generate")
     public String generateQuestions(@RequestBody CodingRequest request) {
-        authHelper.requireEmail();
-        int count = request.getQuestionCount() != null ? request.getQuestionCount() : 3;
+        String email = authHelper.requireEmail();
+        var user = planService.requireAndConsume(email, PlanFeature.CODING_SESSION);
+        String company = request.getCompany() != null && !request.getCompany().isBlank()
+                ? request.getCompany().trim()
+                : "Tech Company";
+        InterviewInputValidator.requireLabelText(company, "Company");
+        InterviewInputValidator.requireLabelText(request.getTopic(), "Topic");
+        planService.assertCompanyAllowed(user, company);
+        int requested = request.getQuestionCount() != null ? request.getQuestionCount() : 3;
+        int count = planService.clampQuestionCount(
+                user, requested, PlanService.FREE_CODING_MAX_QUESTIONS);
         return codingService.generateQuestions(
-                request.getCompany() != null ? request.getCompany() : "Tech Company",
-                request.getTopic(),
+                company,
+                request.getTopic().trim(),
                 request.getDifficulty() != null ? request.getDifficulty() : "Medium",
                 count
         );

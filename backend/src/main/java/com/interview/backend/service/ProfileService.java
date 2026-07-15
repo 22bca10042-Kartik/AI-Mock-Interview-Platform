@@ -4,11 +4,16 @@ import com.interview.backend.dto.ChangePasswordRequest;
 import com.interview.backend.dto.UpdateProfileRequest;
 import com.interview.backend.dto.UserResponse;
 import com.interview.backend.entity.User;
+import com.interview.backend.repository.InterviewRepository;
+import com.interview.backend.repository.OtpRepository;
+import com.interview.backend.repository.PaymentRecordRepository;
+import com.interview.backend.repository.ResumeRepository;
 import com.interview.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -28,14 +33,33 @@ public class ProfileService {
     private UserRepository userRepository;
 
     @Autowired
+    private InterviewRepository interviewRepository;
+
+    @Autowired
+    private ResumeRepository resumeRepository;
+
+    @Autowired
+    private OtpRepository otpRepository;
+
+    @Autowired
+    private PaymentRecordRepository paymentRecordRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private PlanService planService;
 
     @Value("${app.upload.dir:uploads}")
     private String uploadDir;
 
     public UserResponse getProfile(String email) {
         User user = findUserByEmail(email);
-        return UserResponse.from(user);
+        planService.ensureReferralCode(user);
+        UserResponse response = UserResponse.from(user);
+        response.setPlanStatus(planService.statusFor(user));
+        response.setOwner(planService.isOwner(user.getEmail()));
+        return response;
     }
 
     public UserResponse updateProfile(String email, UpdateProfileRequest request) {
@@ -134,6 +158,37 @@ public class ProfileService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+    }
+
+    @Transactional
+    public void deleteAccount(String email, String password) {
+        User user = findUserByEmail(email);
+
+        if ("LOCAL".equalsIgnoreCase(user.getAuthProvider())) {
+            if (password == null || password.isBlank()) {
+                throw new IllegalArgumentException("Password is required to delete your account");
+            }
+            if (user.getPassword() == null || !passwordEncoder.matches(password, user.getPassword())) {
+                throw new IllegalArgumentException("Incorrect password");
+            }
+        }
+
+        try {
+            deletePhotoFile(user.getProfilePhotoUrl());
+        } catch (IOException ignored) {
+            // continue deleting account data
+        }
+
+        // Keep usage ledger so re-registering with same email cannot reset free quotas.
+        // Strip Pro from ledger — deleted users cannot reopen the same Pro without paying again.
+        planService.syncLedger(user);
+        planService.revokeProOnLedger(email);
+
+        interviewRepository.deleteByEmail(email);
+        resumeRepository.deleteByEmail(email);
+        otpRepository.deleteByEmail(email);
+        // Keep payment_records for audit; usage/plan restored from ledger.
+        userRepository.delete(user);
     }
 
     private User findUserByEmail(String email) {

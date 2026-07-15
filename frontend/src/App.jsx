@@ -4,12 +4,16 @@ import Home from "./pages/Home";
 import History from "./pages/History";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import ForgotPassword from "./pages/ForgotPassword";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Resume from "./pages/Resume";
 import Dashboard from "./pages/Dashboard";
 import Coding from "./pages/Coding";
 import Profile from "./pages/Profile";
 import VideoInterview from "./pages/VideoInterview";
+import Pricing from "./pages/Pricing";
+import CompanyPack from "./pages/CompanyPack";
+import PaymentApprovals from "./pages/PaymentApprovals";
 
 function App() {
   return (
@@ -17,12 +21,40 @@ function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
 
         <Route
           path="/dashboard"
           element={
             <ProtectedRoute>
               <Dashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/pricing"
+          element={
+            <ProtectedRoute>
+              <Pricing />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/payment-approvals"
+          element={
+            <ProtectedRoute>
+              <PaymentApprovals />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/company-pack"
+          element={
+            <ProtectedRoute>
+              <CompanyPack />
             </ProtectedRoute>
           }
         />

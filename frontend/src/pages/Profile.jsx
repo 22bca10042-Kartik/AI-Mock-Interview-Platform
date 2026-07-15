@@ -1,9 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import AppLayout from "../components/AppLayout";
+import ReferralShareCard from "../components/ReferralShareCard";
 import { useProfile } from "../hooks/useProfile";
 import {
   changePassword,
+  deleteAccount,
   getPhotoUrl,
   removeProfilePhoto,
   updateProfile,
@@ -34,12 +36,15 @@ const TABS = [
 ];
 
 function Profile() {
+  const navigate = useNavigate();
   const { user, loading, error, loadProfile } = useProfile();
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState("personal");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
   const [formError, setFormError] = useState(null);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -243,8 +248,9 @@ function Profile() {
                 onClick={() => fileInputRef.current?.click()}
                 disabled={saving}
                 title="Change photo"
+                aria-label="Change photo"
               >
-                <Camera size={16} />
+                <Camera size={16} color="#ffffff" strokeWidth={2.25} />
               </button>
               <input
                 ref={fileInputRef}
@@ -280,6 +286,9 @@ function Profile() {
           <div className="profile-header-info">
             <h1>{user?.name || "Your Profile"}</h1>
             <p className="profile-email">{user?.email}</p>
+            {user?.username && (
+              <p className="profile-subtitle">@{user.username}</p>
+            )}
             {user?.jobTitle && (
               <p className="profile-subtitle">
                 <Briefcase size={15} />
@@ -298,6 +307,11 @@ function Profile() {
               <span className="profile-badge muted">
                 {user?.authProvider === "GOOGLE" ? "Google account" : "Email account"}
               </span>
+              {(user?.referralCode || user?.planStatus?.referralCode) && (
+                <span className="profile-badge">
+                  Code: {user.referralCode || user.planStatus.referralCode}
+                </span>
+              )}
               {user?.createdAt && (
                 <span className="profile-member-since">
                   Member since {new Date(user.createdAt).toLocaleDateString()}
@@ -325,6 +339,15 @@ function Profile() {
           </div>
         </div>
 
+        <section className="profile-referral-section">
+          <h2 className="profile-referral-title">Your referral code</h2>
+          <p className="profile-referral-desc">
+            Share this code or invite link. Friends who sign up with it get 15% off all plans.
+          </p>
+          <ReferralShareCard
+            referralCode={user?.referralCode || user?.planStatus?.referralCode}
+          />
+        </section>
         {error && (
           <div className="profile-error-banner">
             {error}
@@ -667,6 +690,54 @@ function Profile() {
                       </div>
                     )}
                   </dl>
+                </div>
+
+                <div className="profile-danger-zone">
+                  <h3>Delete account</h3>
+                  <p>
+                    Permanently delete your account and all interview history, resumes, and payment records.
+                    This cannot be undone.
+                  </p>
+                  {isLocalAccount && (
+                    <div className="form-group">
+                      <label className="form-label" htmlFor="deletePassword">
+                        Confirm with your password
+                      </label>
+                      <input
+                        id="deletePassword"
+                        type="password"
+                        value={deletePassword}
+                        onChange={(e) => setDeletePassword(e.target.value)}
+                        placeholder="Enter current password"
+                      />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    disabled={deleting || (isLocalAccount && !deletePassword)}
+                    onClick={async () => {
+                      const ok = window.confirm(
+                        "Delete your account permanently? This cannot be undone."
+                      );
+                      if (!ok) return;
+                      setDeleting(true);
+                      setFormError(null);
+                      try {
+                        await deleteAccount(isLocalAccount ? deletePassword : "");
+                        localStorage.clear();
+                        sessionStorage.clear();
+                        navigate("/login");
+                      } catch (err) {
+                        setFormError(err.response?.data?.message || "Failed to delete account");
+                      } finally {
+                        setDeleting(false);
+                      }
+                    }}
+                  >
+                    <Trash2 size={16} />
+                    {deleting ? "Deleting..." : "Delete my account"}
+                  </button>
                 </div>
               </div>
             )}

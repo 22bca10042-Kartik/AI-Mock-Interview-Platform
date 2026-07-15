@@ -5,6 +5,7 @@ public class RoleRequest {
     private String role;
     private String email;
     private String difficulty;
+    private String company;
 
     private int questionCount;
 
@@ -38,5 +39,13 @@ public class RoleRequest {
 
     public void setDifficulty(String difficulty) {
         this.difficulty = difficulty;
+    }
+
+    public String getCompany() {
+        return company;
+    }
+
+    public void setCompany(String company) {
+        this.company = company;
     }
 }

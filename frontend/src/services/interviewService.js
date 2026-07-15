@@ -1,4 +1,5 @@
 import { authFetch } from "./api";
+import { COMPANIES as COMPANY_OPTIONS } from "../config/companies";
 
 function jsonHeaders() {
   return { "Content-Type": "application/json" };
@@ -44,20 +45,20 @@ export async function evaluateLiveInterview(payload) {
   return res.text();
 }
 
-export const COMPANIES = [
-  "Google",
-  "Amazon",
-  "Microsoft",
-  "Meta",
-  "Apple",
-  "Netflix",
-  "Adobe",
-  "Uber",
-  "Flipkart",
-  "TCS",
-  "Infosys",
-  "Wipro",
-  "Other",
-];
+/** Fetch interviewer voice audio from backend TTS. */
+export async function speakInterviewerText(text) {
+  const res = await authFetch("/api/ai/tts", {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error("TTS failed");
+  const contentType = res.headers.get("Content-Type") || "audio/mpeg";
+  const blob = await res.blob();
+  return { blob, contentType };
+}
+
+/** String names for dropdowns (video interview + legacy). */
+export const COMPANIES = COMPANY_OPTIONS.map((c) => c.name);
 
 export const DURATION_PRESETS = [15, 20, 30, 45, 60];

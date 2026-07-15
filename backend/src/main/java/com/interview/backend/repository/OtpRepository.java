@@ -16,4 +16,6 @@ public interface OtpRepository extends JpaRepository<OtpVerification, Long> {
 
     @Query("SELECT COUNT(o) FROM OtpVerification o WHERE o.email = :email AND o.createdAt > :since")
     long countRecentByEmail(@Param("email") String email, @Param("since") LocalDateTime since);
+
+    void deleteByEmail(String email);
 }

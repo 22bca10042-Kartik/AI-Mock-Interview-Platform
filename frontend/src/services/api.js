@@ -1,12 +1,22 @@
 import axios from "axios";
 import { API_BASE } from "../config/api";
+import { getDeviceId } from "./deviceService";
 
 const api = axios.create({
   baseURL: API_BASE,
 });
 
+function deviceHeaders() {
+  try {
+    return { "X-Device-Id": getDeviceId() };
+  } catch {
+    return {};
+  }
+}
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
+  config.headers = { ...config.headers, ...deviceHeaders() };
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -23,6 +33,9 @@ api.interceptors.response.use(
         window.location.href = "/login";
       }
     }
+    if (error.response?.status === 402) {
+      window.dispatchEvent(new CustomEvent("plan-limit-reached"));
+    }
     return Promise.reject(error);
   }
 );
@@ -32,6 +45,7 @@ export { API_BASE };
 export function authHeaders(extra = {}) {
   const token = localStorage.getItem("token");
   return {
+    ...deviceHeaders(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...extra,
   };
@@ -56,6 +70,9 @@ export async function authFetch(path, options = {}) {
     }
     throw new Error("Unauthorized");
   }
+  if (res.status === 402) {
+    window.dispatchEvent(new CustomEvent("plan-limit-reached"));
+  }
   return res;
 }
 
@@ -64,6 +81,9 @@ export async function readApiResponse(response) {
   if (response.ok) return text;
   try {
     const json = JSON.parse(text);
+    if (response.status === 402 || json.code === "PLAN_LIMIT") {
+      return json.message || "This feature requires Pro. Open Pricing to upgrade.";
+    }
     if (json.status === 403) return "Access denied. Please log in again.";
     if (json.message) return json.message;
     if (json.error) return `${json.error} (${json.status || response.status})`;

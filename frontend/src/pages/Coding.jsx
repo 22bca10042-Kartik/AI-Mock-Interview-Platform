@@ -15,7 +15,21 @@ import {
 } from "lucide-react";
 import AppLayout from "../components/AppLayout";
 import AIReport from "../components/AIReport";
-import { authFetch } from "../services/api";
+import { FeaturePageGate } from "../components/FeatureLock";
+import { usePlanAccess } from "../hooks/usePlanAccess";
+import { authFetch, readApiResponse } from "../services/api";
+import {
+  isLabelText,
+  labelTextError,
+  sanitizeLabelInput,
+} from "../utils/interviewInput";
+import {
+  COMPANIES,
+  FREE_CODING_MAX_QUESTIONS,
+  isTopTierCompany,
+} from "../config/companies";
+import { useNavigate } from "react-router-dom";
+import { useTheme } from "../context/ThemeContext";
 import {
   clearSessionStorage,
   hydrateSession,
@@ -133,8 +147,17 @@ function TestResults({ results, running }) {
 }
 
 function Coding() {
+  const navigate = useNavigate();
+  const { theme } = useTheme();
+  const editorTheme = theme === "dark" ? "vs-dark" : "vs";
+  const { can, loading: planLoading, pro, owner, limits } = usePlanAccess();
+  const isProUser = !!(pro || owner);
+  const maxQuestions = isProUser
+    ? 10
+    : limits?.codingMaxQuestions || FREE_CODING_MAX_QUESTIONS;
   const reportRef = useRef(null);
-  const [company, setCompany] = useState(savedCodingSession?.company ?? "");
+  const [company, setCompany] = useState(savedCodingSession?.company ?? "TCS");
+  const [customCompany, setCustomCompany] = useState(savedCodingSession?.customCompany ?? "");
   const [topic, setTopic] = useState(savedCodingSession?.topic ?? "");
   const [difficulty, setDifficulty] = useState(savedCodingSession?.difficulty ?? "Medium");
   const [questionCount, setQuestionCount] = useState(savedCodingSession?.questionCount ?? "");
@@ -176,6 +199,7 @@ function Coding() {
 
     writeSession(CODING_SESSION_KEY, {
       company,
+      customCompany,
       topic,
       difficulty,
       questionCount,
@@ -198,6 +222,7 @@ function Coding() {
     }
   }, [
     company,
+    customCompany,
     topic,
     difficulty,
     questionCount,
@@ -220,19 +245,43 @@ function Coding() {
     return updated;
   };
 
+  const resolveCompany = () => {
+    if (company === "Other") return customCompany.trim();
+    return company.trim();
+  };
+
   const startSession = async () => {
     setError("");
     setReport("");
-    if (!company.trim()) {
-      setError("Please enter the company you are applying to.");
+    const selectedCompany = resolveCompany();
+    if (!selectedCompany) {
+      setError("Please choose a company.");
+      return;
+    }
+    if (!isProUser && isTopTierCompany(selectedCompany)) {
+      setError(
+        "Top-tier companies (Google, Amazon, Meta, etc.) need Career Pro. Pick a service company on Free, or upgrade."
+      );
       return;
     }
     if (!topic.trim()) {
       setError("Please enter a topic for the coding questions.");
       return;
     }
-    if (!questionCount || questionCount < 1) {
+    if (!isLabelText(topic)) {
+      setError(labelTextError("Topic"));
+      return;
+    }
+    if (!isLabelText(selectedCompany)) {
+      setError(labelTextError("Company name"));
+      return;
+    }
+    if (!questionCount || Number(questionCount) < 1) {
       setError("Please enter the number of questions (at least 1).");
+      return;
+    }
+    if (!isProUser && Number(questionCount) > maxQuestions) {
+      setError(`Free plan allows up to ${maxQuestions} coding questions. Upgrade to Pro for more.`);
       return;
     }
 
@@ -241,13 +290,23 @@ function Coding() {
       const res = await authFetch("/api/coding/generate", {
         method: "POST",
         body: JSON.stringify({
-          company,
+          company: selectedCompany,
           topic,
           difficulty,
           questionCount: Number(questionCount)
         })
       });
       const raw = await res.text();
+      if (!res.ok) {
+        let msg = raw;
+        try {
+          const j = JSON.parse(raw);
+          msg = j.message || j.error || raw;
+        } catch { /* plain text */ }
+        setError(msg || "Failed to generate coding questions.");
+        setLoading(false);
+        return;
+      }
       const parsed = JSON.parse(raw);
       const list = Array.isArray(parsed) ? parsed : [parsed];
       setQuestions(list);
@@ -381,6 +440,7 @@ function Coding() {
 
   return (
     <AppLayout wide>
+      <FeaturePageGate allowed={can("coding")} featureKey="coding" loading={planLoading}>
       <div className="page-header">
         <span className="page-badge"><Code2 size={12} /> Coding Round</span>
         <h1>Coding Interview</h1>
@@ -402,23 +462,45 @@ function Coding() {
 
       {!interviewActive && !report && (
         <div className="setup-card">
+          {!isProUser && (
+            <p className="form-hint" style={{ marginBottom: "0.85rem" }}>
+              Free plan: up to <strong>{maxQuestions} questions</strong> · service companies only.
+              Top-tier companies need{" "}
+              <button type="button" className="link-btn" onClick={() => navigate("/pricing")}>
+                Career Pro
+              </button>
+              .
+            </p>
+          )}
           <div className="form-row">
             <div className="form-group">
               <label className="form-label">Company</label>
-              <input
-                type="text"
-                placeholder="e.g. Google, Amazon, Microsoft"
-                value={company}
-                onChange={(e) => setCompany(e.target.value)}
-              />
+              <select value={company} onChange={(e) => setCompany(e.target.value)}>
+                {COMPANIES.map((c) => (
+                  <option key={c.name} value={c.name} disabled={!isProUser && c.topTier}>
+                    {c.name}{!isProUser && c.topTier ? " (Pro)" : ""}
+                  </option>
+                ))}
+              </select>
             </div>
+            {company === "Other" && (
+              <div className="form-group">
+                <label className="form-label">Company name</label>
+                <input
+                  type="text"
+                  placeholder="Enter company name"
+                  value={customCompany}
+                  onChange={(e) => setCustomCompany(sanitizeLabelInput(e.target.value))}
+                />
+              </div>
+            )}
             <div className="form-group">
               <label className="form-label">Topic</label>
               <input
                 type="text"
                 placeholder="e.g. Arrays, Dynamic Programming, Trees"
                 value={topic}
-                onChange={(e) => setTopic(e.target.value)}
+                onChange={(e) => setTopic(sanitizeLabelInput(e.target.value))}
               />
             </div>
             <div className="form-group">
@@ -434,11 +516,12 @@ function Coding() {
               <input
                 type="number"
                 min="1"
-                max="10"
-                placeholder="e.g. 3"
+                max={maxQuestions}
+                placeholder={`1–${maxQuestions}`}
                 value={questionCount}
                 onChange={(e) => setQuestionCount(e.target.value)}
               />
+              {!isProUser && <p className="form-hint">Free max: {maxQuestions}</p>}
             </div>
           </div>
           <button onClick={startSession} disabled={loading}>
@@ -489,7 +572,7 @@ function Coding() {
                 <Editor
                   height="360px"
                   language={monacoLang}
-                  theme="vs-dark"
+                  theme={editorTheme}
                   value={code}
                   onChange={(val) => setCode(val || "")}
                   options={{
@@ -555,6 +638,7 @@ function Coding() {
           </div>
         )}
       </div>
+      </FeaturePageGate>
     </AppLayout>
   );
 }

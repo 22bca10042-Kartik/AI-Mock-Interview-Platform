@@ -73,9 +73,13 @@ function History() {
       .finally(() => setLoading(false));
   }, [navigate]);
 
-  const filtered = interviews.filter((item) =>
-    filter === "ALL" ? true : item.interviewType === filter
-  );
+  const filtered = interviews.filter((item) => {
+    if (filter === "ALL") return true;
+    if (filter === "LIVE_VIDEO") {
+      return item.interviewType === "LIVE_VIDEO" || item.interviewType === "VIDEO";
+    }
+    return item.interviewType === filter;
+  });
 
   const openDetail = async (id) => {
     setSelectedId(id);

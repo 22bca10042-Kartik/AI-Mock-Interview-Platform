@@ -64,3 +64,10 @@ export async function changePassword(currentPassword, newPassword) {
   });
   return res.data;
 }
+
+export async function deleteAccount(password) {
+  const res = await api.delete("/api/profile", {
+    data: { password: password || "" },
+  });
+  return res.data;
+}

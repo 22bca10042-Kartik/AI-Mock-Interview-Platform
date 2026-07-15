@@ -21,6 +21,12 @@ public class GoogleAuthService {
     @Autowired
     private JwtUtil jwtUtil;
 
+    @Autowired
+    private EmailDomainValidator emailDomainValidator;
+
+    @Autowired
+    private PlanService planService;
+
     public GoogleAuthResult authenticate(String idToken) throws Exception {
         String url = "https://oauth2.googleapis.com/tokeninfo?id_token=" + idToken;
         String response = restTemplate.getForObject(url, String.class);
@@ -33,23 +39,39 @@ public class GoogleAuthService {
         }
 
         String email = node.get("email").asText();
+        emailDomainValidator.requireLegitimateEmail(email);
         String name = node.has("name") ? node.get("name").asText() : email.split("@")[0];
         String googleId = node.get("sub").asText();
+        String normalizedEmail = email.trim().toLowerCase();
 
-        User user = userRepository.findByEmail(email).orElse(null);
+        User user = userRepository.findByEmail(normalizedEmail)
+                .or(() -> userRepository.findByEmail(email))
+                .orElse(null);
 
         if (user == null) {
             user = new User();
             user.setName(name);
-            user.setEmail(email);
+            user.setEmail(normalizedEmail);
             user.setGoogleId(googleId);
             user.setAuthProvider("GOOGLE");
             user.setRole("STUDENT");
             user.setPassword(null);
+            user.setPlan("FREE");
+            user.setUsagePeriodStart(java.time.LocalDateTime.now());
+            user.setUsername(allocateUsername(normalizedEmail));
+            user.setReferralCode(allocateReferralCode());
+            planService.restoreFromLedger(user);
             userRepository.save(user);
+            planService.syncLedger(user);
         } else if (user.getGoogleId() == null) {
             user.setGoogleId(googleId);
             user.setAuthProvider("GOOGLE");
+            if (user.getUsername() == null || user.getUsername().isBlank()) {
+                user.setUsername(allocateUsername(normalizedEmail));
+            }
+            if (user.getReferralCode() == null || user.getReferralCode().isBlank()) {
+                user.setReferralCode(allocateReferralCode());
+            }
             userRepository.save(user);
         }
 
@@ -57,6 +79,30 @@ public class GoogleAuthService {
                 jwtUtil.generateToken(user.getEmail()),
                 user.getEmail()
         );
+    }
+
+    private String allocateUsername(String email) {
+        String base = email.split("@")[0].toLowerCase().replaceAll("[^a-z0-9._]", "");
+        if (base.length() < 3) base = "user" + base;
+        if (base.length() > 18) base = base.substring(0, 18);
+        String candidate = base;
+        int i = 0;
+        while (userRepository.existsByUsernameIgnoreCase(candidate)) {
+            i++;
+            candidate = base + i;
+            if (candidate.length() > 24) candidate = base.substring(0, 16) + i;
+        }
+        return candidate;
+    }
+
+    private String allocateReferralCode() {
+        for (int i = 0; i < 12; i++) {
+            String code = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+            if (userRepository.findByReferralCodeIgnoreCase(code).isEmpty()) {
+                return code;
+            }
+        }
+        return java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
     }
 
     public record GoogleAuthResult(String token, String email) {}

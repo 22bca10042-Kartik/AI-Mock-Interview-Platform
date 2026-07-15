@@ -1,4 +1,5 @@
 import Navbar from "./Navbar";
+import Footer from "./Footer";
 
 function AppLayout({ children, wide = false }) {
   return (
@@ -9,6 +10,7 @@ function AppLayout({ children, wide = false }) {
           {children}
         </div>
       </main>
+      <Footer />
     </div>
   );
 }

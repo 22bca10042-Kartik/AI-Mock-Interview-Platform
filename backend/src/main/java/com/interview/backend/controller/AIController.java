@@ -27,16 +27,20 @@ import com.interview.backend.repository.InterviewRepository;
 
 import com.interview.backend.service.AIService;
 import com.interview.backend.service.InterviewHistoryService;
+import com.interview.backend.service.PlanService;
+import com.interview.backend.service.TtsService;
+import com.interview.backend.plan.PlanFeature;
 import com.interview.backend.security.AuthHelper;
+import com.interview.backend.util.InterviewInputValidator;
 
 import org.springframework.beans.factory.annotation.Autowired;
-
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-
-
 import java.time.LocalDateTime;
-
+import java.util.Map;
 import java.util.stream.Collectors;
 
 
@@ -64,20 +68,35 @@ public class AIController {
     @Autowired
     private AuthHelper authHelper;
 
+    @Autowired
+    private PlanService planService;
+
+    @Autowired
+    private TtsService ttsService;
+
 
 
     @PostMapping("/generate")
-
     public String generateQuestions(@RequestBody RoleRequest request) {
         String email = authHelper.requireEmail();
         if (request.getEmail() != null && !request.getEmail().equalsIgnoreCase(email)) {
             authHelper.requireOwner(request.getEmail());
         }
+        var user = planService.requireAndConsume(email, PlanFeature.TEXT_INTERVIEW);
+        InterviewInputValidator.requireLabelText(request.getRole(), "Target role");
+        String company = request.getCompany() != null && !request.getCompany().isBlank()
+                ? request.getCompany().trim()
+                : "a technology company";
+        InterviewInputValidator.requireLabelText(company, "Company");
+        planService.assertCompanyAllowed(user, company);
+        int count = planService.clampQuestionCount(
+                user, request.getQuestionCount(), PlanService.FREE_TEXT_MAX_QUESTIONS);
 
         String questions = aiService.generateQuestions(
-                request.getRole(),
+                company,
+                request.getRole().trim(),
                 request.getDifficulty(),
-                request.getQuestionCount()
+                count
         );
 
         interviewHistoryService.startTextPractice(email, request.getRole(), questions);
@@ -121,12 +140,14 @@ public class AIController {
         if (request.getEmail() != null && !request.getEmail().equalsIgnoreCase(email)) {
             authHelper.requireOwner(request.getEmail());
         }
+        planService.requireAndConsume(email, PlanFeature.VIDEO_INTERVIEW);
 
         LiveInterviewResponse response = aiService.startLiveInterview(
                 request.getCompany(),
                 request.getRole(),
                 request.getDifficulty(),
-                request.getDurationMinutes()
+                request.getDurationMinutes(),
+                request.getCandidateName()
         );
 
         interviewHistoryService.startLiveVideo(
@@ -153,7 +174,8 @@ public class AIController {
                 request.getDurationMinutes(),
                 request.getTimeRemainingSeconds(),
                 request.getCandidateAnswer(),
-                request.getConversation()
+                request.getConversation(),
+                request.getCandidateName()
         );
     }
 
@@ -161,6 +183,18 @@ public class AIController {
     public String transcribeAudio(@RequestBody TranscribeRequest request) {
         authHelper.requireEmail();
         return aiService.transcribeAudio(request.getAudioBase64(), request.getMimeType());
+    }
+
+    /** Interviewer voice: returns playable audio bytes (wav/mp3). */
+    @PostMapping("/tts")
+    public ResponseEntity<byte[]> speak(@RequestBody Map<String, String> body) {
+        authHelper.requireEmail();
+        String text = body != null ? body.get("text") : null;
+        TtsService.TtsAudio audio = ttsService.synthesize(text);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.parseMediaType(audio.contentType()))
+                .body(audio.bytes());
     }
 
     @PostMapping("/live/evaluate")
@@ -208,45 +242,28 @@ public class AIController {
 
 
     @PostMapping("/video/generate")
-
     public String generateVideoInterview(@RequestBody VideoInterviewRequest request) {
+        String email = authHelper.requireEmail();
+        planService.requireAndConsume(email, PlanFeature.VIDEO_INTERVIEW);
 
         String questions = aiService.generateVideoInterviewQuestions(
-
                 request.getCompany(),
-
                 request.getRole(),
-
                 request.getDifficulty(),
-
                 request.getDurationMinutes()
-
         );
 
-
-
         Interview interview = new Interview();
-
-        interview.setEmail(request.getEmail());
-
+        interview.setEmail(email);
         interview.setCompany(request.getCompany());
-
         interview.setRole(request.getRole());
-
         interview.setInterviewType("VIDEO");
-
         interview.setDurationMinutes(request.getDurationMinutes());
-
         interview.setQuestions(questions);
-
         interview.setInterviewDate(LocalDateTime.now());
-
         interviewRepository.save(interview);
 
-
-
         return questions;
-
     }
 
 

@@ -7,6 +7,15 @@ public class LiveInterviewStartRequest {
     private String role;
     private String difficulty;
     private int durationMinutes;
+    private String candidateName;
+
+    public String getCandidateName() {
+        return candidateName;
+    }
+
+    public void setCandidateName(String candidateName) {
+        this.candidateName = candidateName;
+    }
 
     public String getEmail() {
         return email;

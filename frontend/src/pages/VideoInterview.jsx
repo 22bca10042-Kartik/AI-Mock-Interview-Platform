@@ -21,9 +21,12 @@ import {
   Code2,
 } from "lucide-react";
 import AIReport from "../components/AIReport";
+import AppLayout from "../components/AppLayout";
+import { FeaturePageGate } from "../components/FeatureLock";
+import { usePlanAccess } from "../hooks/usePlanAccess";
 import { useCamera } from "../hooks/useCamera";
 import { useProctoring, requestFullscreen, exitFullscreen } from "../hooks/useProctoring";
-import { useInterviewerSpeech } from "../hooks/useInterviewerSpeech";
+import { useInterviewerSpeech, sanitizeSpeakText } from "../hooks/useInterviewerSpeech";
 import { useGeminiVoice } from "../hooks/useGeminiVoice";
 import {
   COMPANIES,
@@ -34,6 +37,7 @@ import {
 } from "../services/interviewService";
 import { BRAND_NAME, BRAND_TAGLINE } from "../config/brand";
 import { useTheme } from "../context/ThemeContext";
+import { getStoredUser } from "../services/userService";
 import "../video-interview.css";
 import {
   clearVideoSession,
@@ -88,6 +92,7 @@ function applyLanguageTemplate(lang, setter) {
 }
 
 function VideoInterview() {
+  const { can, loading: planLoading } = usePlanAccess();
   const navigate = useNavigate();
   const { theme } = useTheme();
   const editorTheme = theme === "dark" ? "vs-dark" : "vs";
@@ -139,7 +144,11 @@ function VideoInterview() {
 
   const { videoRef, active: cameraActive, error: cameraError, startCamera, stopCamera, attachStream } =
     useCamera();
-  const { speak, cancel: cancelSpeech, isSpeaking } = useInterviewerSpeech();
+  const { speak, cancel: cancelSpeech, unlock: unlockSpeech, isSpeaking } = useInterviewerSpeech();
+  const candidateName =
+    getStoredUser()?.name?.trim() ||
+    localStorage.getItem("name") ||
+    "";
 
   const handleAutoSubmit = useCallback((text) => {
     if (
@@ -287,12 +296,22 @@ function VideoInterview() {
   }, [conversation]);
 
   const speakAndShow = async (text, convoUpdater) => {
+    const cleaned = sanitizeSpeakText(text, candidateName);
     setLiveState(LIVE_STATE.AI_SPEAKING);
-    setCurrentLine(text);
+    setCurrentLine(cleaned);
     resetTranscript();
-    if (convoUpdater) setConversation(convoUpdater);
-    await speak(text);
-    return text;
+    if (convoUpdater) {
+      const list = Array.isArray(convoUpdater)
+        ? convoUpdater.map((m) =>
+            m.role === "interviewer"
+              ? { ...m, text: sanitizeSpeakText(m.text, candidateName) }
+              : m
+          )
+        : convoUpdater;
+      setConversation(list);
+    }
+    await speak(cleaned, candidateName);
+    return cleaned;
   };
 
   const applyQuestionMeta = useCallback((res, { languageSwitchOnly = false } = {}) => {
@@ -384,9 +403,13 @@ function VideoInterview() {
         role: role.trim(),
         difficulty,
         durationMinutes: effectiveDuration,
+        candidateName,
       });
 
-      const opening = res.message || "Welcome. Let's begin the interview.";
+      const opening = sanitizeSpeakText(
+        res.message || "Welcome. Let's begin the interview.",
+        candidateName
+      );
       const initialConvo = [{ role: "interviewer", text: opening }];
       applyQuestionMeta(res);
 
@@ -434,19 +457,24 @@ function VideoInterview() {
         timeRemainingSeconds: timeLeft,
         candidateAnswer: candidateMsg.text,
         conversation: updatedConvo,
+        candidateName,
       });
 
       const requestedLang = detectLanguageFromText(spoken);
-      const reply =
+      const reply = sanitizeSpeakText(
         res.message?.trim() ||
-        (requestedLang ? `Sure — use ${requestedLang}. Take your time with the solution.` : "Sure, go ahead.");
+          (requestedLang
+            ? `Sure — use ${requestedLang}. Take your time with the solution.`
+            : "Sure, go ahead."),
+        candidateName
+      );
       const withReply = [...updatedConvo, { role: "interviewer", text: reply }];
       setConversation(withReply);
       setCurrentLine(reply);
       applyQuestionMeta(res, { languageSwitchOnly: true });
 
       setLiveState(LIVE_STATE.AI_SPEAKING);
-      await speak(reply);
+      await speak(reply, candidateName);
 
       setVerbalNotes("");
       verbalNotesRef.current = "";
@@ -461,7 +489,7 @@ function VideoInterview() {
         setConversation((prev) => [...prev, { role: "interviewer", text: fallback }]);
         setCurrentLine(fallback);
         setLiveState(LIVE_STATE.AI_SPEAKING);
-        await speak(fallback);
+        await speak(fallback, candidateName);
       } else {
         setFormError("Could not reach interviewer. Try again.");
       }
@@ -536,16 +564,20 @@ function VideoInterview() {
         timeRemainingSeconds: timeLeft,
         candidateAnswer: answerText,
         conversation: updatedConvo,
+        candidateName,
       });
 
-      const reply = res.message || "Thank you. Let's move on.";
+      const reply = sanitizeSpeakText(
+        res.message || "Thank you. Let's move on.",
+        candidateName
+      );
       const withReply = [...updatedConvo, { role: "interviewer", text: reply }];
       setConversation(withReply);
       setCurrentLine(reply);
       applyQuestionMeta(res);
 
       setLiveState(LIVE_STATE.AI_SPEAKING);
-      await speak(reply);
+      await speak(reply, candidateName);
 
       if (res.shouldEnd && timeLeft <= 60) {
         finishedRef.current = true;
@@ -585,7 +617,7 @@ function VideoInterview() {
     if (!currentLine || isSpeaking) return;
     setLiveState(LIVE_STATE.AI_SPEAKING);
     resetTranscript();
-    await speak(currentLine);
+    await speak(currentLine, candidateName);
     beginYourTurn(questionTypeRef.current);
   };
 
@@ -611,8 +643,9 @@ function VideoInterview() {
           width: { ideal: 1280 },
           height: { ideal: 720 },
         },
+        // echoCancellation:true often ducks/mutes speaker audio on Windows while mic is open
         audio: {
-          echoCancellation: true,
+          echoCancellation: false,
           noiseSuppression: false,
           autoGainControl: true,
         },
@@ -644,6 +677,9 @@ function VideoInterview() {
       return;
     }
 
+    // Unlock speakers AFTER camera/fullscreen so interviewer audio is allowed to play
+    await unlockSpeech();
+
     resetProctoring();
     finishedRef.current = false;
     if (!conversation.length) {
@@ -661,7 +697,7 @@ function VideoInterview() {
   const endEarly = async () => {
     cancelSpeech();
     const closing = "Thank you for your time today. This concludes our interview.";
-    await speak(closing);
+    await speak(closing, candidateName);
     finishInterview(false, "", violations, [
       ...conversation,
       { role: "interviewer", text: closing },
@@ -703,7 +739,37 @@ function VideoInterview() {
   const yourTurn = liveState === LIVE_STATE.YOUR_TURN;
   const micLive = phase === PHASE.LIVE && !!micStream;
 
-  return (
+  if (planLoading && phase !== PHASE.LIVE) {
+    return (
+      <AppLayout>
+        <FeaturePageGate
+          allowed={false}
+          featureKey="videoInterview"
+          loading
+        />
+      </AppLayout>
+    );
+  }
+
+  if (!can("videoInterview") && phase !== PHASE.LIVE) {
+    return (
+      <AppLayout>
+        <FeaturePageGate
+          allowed={false}
+          featureKey="videoInterview"
+        />
+      </AppLayout>
+    );
+  }
+
+  const shell = (content) =>
+    phase === PHASE.LIVE ? (
+      content
+    ) : (
+      <AppLayout wide>{content}</AppLayout>
+    );
+
+  return shell(
     <div className="vi-root" ref={containerRef}>
       {phase === PHASE.SETUP && (
         <div className="vi-setup">
@@ -822,6 +888,8 @@ function VideoInterview() {
               <li><CheckCircle2 size={18} /> Theory questions — speak your answer (no typing)</li>
               <li><CheckCircle2 size={18} /> Coding questions — code editor appears automatically</li>
               <li><CheckCircle2 size={18} /> Camera + microphone required</li>
+              <li><CheckCircle2 size={18} /> Turn speaker volume up — interviewer talks aloud</li>
+              <li><CheckCircle2 size={18} /> Fullscreen + tab focus (leave interview ends session)</li>
               <li><AlertTriangle size={18} className="warn" /> Max {maxWarnings} tab/focus warnings</li>
             </ul>
             {formError && <div className="vi-alert error">{formError}</div>}

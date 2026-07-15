@@ -72,4 +72,17 @@ public class ProfileController {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         }
     }
+
+    @DeleteMapping
+    public ResponseEntity<?> deleteAccount(
+            Authentication authentication,
+            @RequestBody(required = false) Map<String, String> body) {
+        try {
+            String password = body != null ? body.get("password") : null;
+            profileService.deleteAccount(authentication.getName(), password);
+            return ResponseEntity.ok(Map.of("message", "Account deleted successfully"));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
 }
