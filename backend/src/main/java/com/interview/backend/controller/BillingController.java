@@ -134,6 +134,17 @@ public class BillingController {
         return ResponseEntity.ok(upiBillingService.rejectByOwner(email, body.get("paymentRef")));
     }
 
+    /** Owner correction from History: change PAID ↔ REJECTED after a mistake. */
+    @PostMapping("/upi/correct-status")
+    public ResponseEntity<?> correctStatus(@RequestBody Map<String, String> body) {
+        String email = authHelper.requireEmail();
+        return ResponseEntity.ok(upiBillingService.correctStatusByOwner(
+                email,
+                body.get("paymentRef"),
+                body.get("status")
+        ));
+    }
+
     /** Owner opens this link from email/WhatsApp to unlock the buyer's plan. */
     @GetMapping(value = "/upi/approve", produces = MediaType.TEXT_HTML_VALUE)
     public ResponseEntity<String> approveUpi(

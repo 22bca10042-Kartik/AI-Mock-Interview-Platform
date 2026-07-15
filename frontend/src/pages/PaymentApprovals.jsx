@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Check, Clock, History, RefreshCw, X } from "lucide-react";
+import { Check, Clock, History, Pencil, RefreshCw, X } from "lucide-react";
 import AppLayout from "../components/AppLayout";
 import {
   approvePaymentAsOwner,
+  correctPaymentStatus,
   fetchPaymentHistory,
   fetchPendingPayments,
   rejectPaymentAsOwner,
@@ -31,6 +32,12 @@ function statusLabel(status) {
   return status || "—";
 }
 
+function normalizeStatus(status) {
+  const s = (status || "").toUpperCase();
+  if (s === "APPROVED") return "PAID";
+  return s;
+}
+
 function PaymentApprovals() {
   const user = getStoredUser();
   const [tab, setTab] = useState("new");
@@ -40,6 +47,7 @@ function PaymentApprovals() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
+  const [editingRef, setEditingRef] = useState("");
 
   const load = async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -119,6 +127,36 @@ function PaymentApprovals() {
     }
   };
 
+  const correctStatus = async (paymentRef, nextStatus) => {
+    const label = nextStatus === "PAID" ? "Approved" : "Rejected";
+    const warn =
+      nextStatus === "PAID"
+        ? "Change this payment to Approved and unlock the plan for this user?"
+        : "Change this payment to Rejected and revoke the plan for this user (if no other approved payment)?";
+    if (!window.confirm(warn)) return;
+
+    setBusy(paymentRef);
+    setMessage("");
+    setError("");
+    try {
+      const res = await correctPaymentStatus(paymentRef, nextStatus);
+      setMessage(res.message || `Updated to ${label}`);
+      setHistory((prev) =>
+        prev.map((p) =>
+          p.paymentRef === paymentRef
+            ? { ...p, status: nextStatus, decidedAt: new Date().toISOString() }
+            : p
+        )
+      );
+      setEditingRef("");
+      await load({ silent: true });
+    } catch (e) {
+      setError(e.response?.data?.message || e.message || "Could not update status");
+    } finally {
+      setBusy("");
+    }
+  };
+
   const list = tab === "new" ? newPayments : history;
 
   return (
@@ -127,7 +165,10 @@ function PaymentApprovals() {
         <div className="approvals-header">
           <div>
             <h1>Payment approvals</h1>
-            <p>Review UPI payments. Approve to unlock Pro, or reject if the payment is invalid.</p>
+            <p>
+              Review UPI payments. Approve to unlock Pro, or reject if invalid. In History you can
+              edit a mistaken decision.
+            </p>
           </div>
           <button type="button" className="pricing-btn ghost" onClick={load} disabled={loading}>
             <RefreshCw size={16} /> Refresh
@@ -153,6 +194,7 @@ function PaymentApprovals() {
             className={`approvals-tab${tab === "history" ? " active" : ""}`}
             onClick={() => {
               setTab("history");
+              setEditingRef("");
               load({ silent: true });
             }}
           >
@@ -174,55 +216,109 @@ function PaymentApprovals() {
           </div>
         ) : (
           <ul className="approvals-list">
-            {list.map((p) => (
-              <li key={`${p.paymentRef}-${p.status}`} className="approvals-card">
-                <div className="approvals-card-body">
-                  <div className="approvals-card-top">
-                    <strong>{p.userName || "—"}</strong>
-                    <span className={`approvals-status status-${(p.status || "").toLowerCase()}`}>
-                      {statusLabel(p.status)}
-                    </span>
+            {list.map((p) => {
+              const status = normalizeStatus(p.status);
+              const isEditing = editingRef === p.paymentRef;
+              return (
+                <li key={`${p.paymentRef}-${p.status}`} className="approvals-card">
+                  <div className="approvals-card-body">
+                    <div className="approvals-card-top">
+                      <strong>{p.userName || "—"}</strong>
+                      <span className={`approvals-status status-${status.toLowerCase()}`}>
+                        {statusLabel(status)}
+                      </span>
+                    </div>
+                    <p className="approvals-email">{p.email}</p>
+                    <p>
+                      {p.planCode} · {p.displayAmount}
+                      {p.utr ? (
+                        <>
+                          {" "}
+                          · UTR <code>{p.utr}</code>
+                        </>
+                      ) : (
+                        " · waiting for UTR"
+                      )}
+                    </p>
+                    <small>
+                      {formatWhen(p.decidedAt || p.createdAt)} · Ref {p.paymentRef}
+                    </small>
                   </div>
-                  <p className="approvals-email">{p.email}</p>
-                  <p>
-                    {p.planCode} · {p.displayAmount}
-                    {p.utr ? (
-                      <>
-                        {" "}
-                        · UTR <code>{p.utr}</code>
-                      </>
-                    ) : (
-                      " · waiting for UTR"
-                    )}
-                  </p>
-                  <small>
-                    {formatWhen(p.decidedAt || p.createdAt)} · Ref {p.paymentRef}
-                  </small>
-                </div>
-                {tab === "new" && (
-                  <div className="approvals-actions">
-                    <button
-                      type="button"
-                      className="pricing-btn gold"
-                      disabled={busy === p.paymentRef || !p.utr}
-                      onClick={() => approve(p.paymentRef)}
-                    >
-                      <Check size={16} />
-                      {busy === p.paymentRef ? "…" : "Approve"}
-                    </button>
-                    <button
-                      type="button"
-                      className="pricing-btn ghost danger-outline"
-                      disabled={busy === p.paymentRef}
-                      onClick={() => reject(p.paymentRef)}
-                    >
-                      <X size={16} />
-                      Reject
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
+
+                  {tab === "new" && (
+                    <div className="approvals-actions">
+                      <button
+                        type="button"
+                        className="pricing-btn gold"
+                        disabled={busy === p.paymentRef || !p.utr}
+                        onClick={() => approve(p.paymentRef)}
+                      >
+                        <Check size={16} />
+                        {busy === p.paymentRef ? "…" : "Approve"}
+                      </button>
+                      <button
+                        type="button"
+                        className="pricing-btn ghost danger-outline"
+                        disabled={busy === p.paymentRef}
+                        onClick={() => reject(p.paymentRef)}
+                      >
+                        <X size={16} />
+                        Reject
+                      </button>
+                    </div>
+                  )}
+
+                  {tab === "history" && (
+                    <div className="approvals-actions">
+                      {!isEditing ? (
+                        <button
+                          type="button"
+                          className="pricing-btn ghost"
+                          disabled={busy === p.paymentRef}
+                          onClick={() => setEditingRef(p.paymentRef)}
+                        >
+                          <Pencil size={16} />
+                          Edit status
+                        </button>
+                      ) : (
+                        <>
+                          {status !== "PAID" && (
+                            <button
+                              type="button"
+                              className="pricing-btn gold"
+                              disabled={busy === p.paymentRef || !p.utr}
+                              onClick={() => correctStatus(p.paymentRef, "PAID")}
+                            >
+                              <Check size={16} />
+                              {busy === p.paymentRef ? "…" : "Set Approved"}
+                            </button>
+                          )}
+                          {status !== "REJECTED" && (
+                            <button
+                              type="button"
+                              className="pricing-btn ghost danger-outline"
+                              disabled={busy === p.paymentRef}
+                              onClick={() => correctStatus(p.paymentRef, "REJECTED")}
+                            >
+                              <X size={16} />
+                              {busy === p.paymentRef ? "…" : "Set Rejected"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="pricing-btn ghost"
+                            disabled={busy === p.paymentRef}
+                            onClick={() => setEditingRef("")}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

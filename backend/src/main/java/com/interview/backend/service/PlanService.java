@@ -372,6 +372,16 @@ public class PlanService {
         return false;
     }
 
+    /** Downgrade user to Free (owner correction / mistaken approval). */
+    @Transactional
+    public void downgradeToFree(User user) {
+        if (user == null || isOwner(user.getEmail())) return;
+        user.setPlan("FREE");
+        user.setPlanExpiresAt(null);
+        userRepository.save(user);
+        syncLedger(user);
+    }
+
     @Transactional
     public void activatePro(User user, int months) {
         user.setPlan("PRO");

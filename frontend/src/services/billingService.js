@@ -45,6 +45,11 @@ export async function rejectPaymentAsOwner(paymentRef) {
   return data;
 }
 
+export async function correctPaymentStatus(paymentRef, status) {
+  const { data } = await api.post("/api/billing/upi/correct-status", { paymentRef, status });
+  return data;
+}
+
 /** @deprecated Razorpay optional — UPI QR is primary */
 export async function createOrder(planCode) {
   const { data } = await api.post("/api/billing/create-order", { planCode });

@@ -279,12 +279,11 @@ public class UpiBillingService {
     @Transactional
     public Map<String, Object> rejectByOwner(String requesterEmail, String paymentRef) {
         requireOwner(requesterEmail);
-        PaymentRecord record = paymentRecordRepository.findByPaymentRef(paymentRef)
-                .or(() -> paymentRecordRepository.findByRazorpayOrderId(paymentRef))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment not found"));
+        PaymentRecord record = findPayment(paymentRef);
 
-        if ("PAID".equalsIgnoreCase(record.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Already approved — cannot reject");
+        if ("PAID".equalsIgnoreCase(record.getStatus()) || "APPROVED".equalsIgnoreCase(record.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Already approved — use History → Edit to change status");
         }
         if ("REJECTED".equalsIgnoreCase(record.getStatus())) {
             return Map.of("success", true, "message", "Already rejected");
@@ -298,12 +297,49 @@ public class UpiBillingService {
         );
     }
 
+    /**
+     * Owner correction from History: flip PAID ↔ REJECTED after a mistaken decision.
+     */
+    @Transactional
+    public Map<String, Object> correctStatusByOwner(String requesterEmail, String paymentRef, String newStatus) {
+        requireOwner(requesterEmail);
+        String target = newStatus == null ? "" : newStatus.trim().toUpperCase(Locale.ROOT);
+        if ("APPROVED".equals(target)) target = "PAID";
+        if (!"PAID".equals(target) && !"REJECTED".equals(target)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Status must be PAID or REJECTED");
+        }
+
+        PaymentRecord record = findPayment(paymentRef);
+        String current = record.getStatus() == null ? "" : record.getStatus().trim().toUpperCase(Locale.ROOT);
+        if ("APPROVED".equals(current)) current = "PAID";
+
+        if (target.equals(current)) {
+            return Map.of(
+                    "success", true,
+                    "status", current,
+                    "email", record.getEmail(),
+                    "message", "Status already " + ("PAID".equals(current) ? "Approved" : "Rejected")
+            );
+        }
+
+        if ("PAID".equals(target)) {
+            return forceUnlockPayment(record);
+        }
+        return forceRejectPayment(record);
+    }
+
     @Transactional
     public Map<String, Object> approve(String paymentRef, String secret) {
         if (secret == null || !secret.equals(approveSecret)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid approve secret");
         }
         return unlockPayment(paymentRef);
+    }
+
+    private PaymentRecord findPayment(String paymentRef) {
+        return paymentRecordRepository.findByPaymentRef(paymentRef)
+                .or(() -> paymentRecordRepository.findByRazorpayOrderId(paymentRef))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment not found"));
     }
 
     private List<Map<String, Object>> mapPayments(List<PaymentRecord> rows) {
@@ -339,26 +375,29 @@ public class UpiBillingService {
     }
 
     private Map<String, Object> unlockPayment(String paymentRef) {
-        PaymentRecord record = paymentRecordRepository.findByPaymentRef(paymentRef)
-                .or(() -> paymentRecordRepository.findByRazorpayOrderId(paymentRef))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment not found"));
+        PaymentRecord record = findPayment(paymentRef);
 
-        if ("PAID".equalsIgnoreCase(record.getStatus())) {
+        if ("PAID".equalsIgnoreCase(record.getStatus()) || "APPROVED".equalsIgnoreCase(record.getStatus())) {
             return Map.of(
                     "success", true,
                     "message", "Already approved for " + record.getEmail()
             );
         }
         if ("REJECTED".equalsIgnoreCase(record.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment was rejected");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Payment was rejected — use History → Edit to approve");
         }
         if (!"UPI_SUBMITTED".equalsIgnoreCase(record.getStatus())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Payment has no UTR yet — cannot approve");
         }
+        return forceUnlockPayment(record);
+    }
+
+    private Map<String, Object> forceUnlockPayment(PaymentRecord record) {
         if (record.getUtr() == null || record.getUtr().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "UTR missing — ask the user to submit their transaction ID first");
+                    "UTR missing — cannot approve without a transaction ID");
         }
 
         User user = findUser(record.getEmail());
@@ -374,10 +413,70 @@ public class UpiBillingService {
 
         Map<String, Object> out = new HashMap<>();
         out.put("success", true);
+        out.put("status", "PAID");
         out.put("email", record.getEmail());
         out.put("plan", record.getPlanCode());
         out.put("message", "Approved. Pro unlocked for " + record.getEmail());
         return out;
+    }
+
+    private Map<String, Object> forceRejectPayment(PaymentRecord record) {
+        String previous = record.getStatus() == null ? "" : record.getStatus().trim().toUpperCase(Locale.ROOT);
+        boolean wasPaid = "PAID".equals(previous) || "APPROVED".equals(previous);
+
+        record.setStatus("REJECTED");
+        paymentRecordRepository.save(record);
+
+        if (wasPaid) {
+            revokeBenefitsForPayment(record);
+        }
+
+        Map<String, Object> out = new HashMap<>();
+        out.put("success", true);
+        out.put("status", "REJECTED");
+        out.put("email", record.getEmail());
+        out.put("message", wasPaid
+                ? "Changed to Rejected and revoked plan for " + record.getEmail()
+                : "Rejected payment for " + record.getEmail());
+        return out;
+    }
+
+    private void revokeBenefitsForPayment(PaymentRecord record) {
+        User user = findUser(record.getEmail());
+        if (planService.isOwner(user.getEmail())) {
+            return;
+        }
+
+        String planCode = record.getPlanCode() == null ? "" : record.getPlanCode().trim().toUpperCase(Locale.ROOT);
+        if (BillingService.PLAN_VIDEO_PACK.equals(planCode)) {
+            int credits = Math.max(0, user.getVideoCredits() - 5);
+            user.setVideoCredits(credits);
+            userRepository.save(user);
+            planService.syncLedger(user);
+            return;
+        }
+
+        boolean otherPaidPro = paymentRecordRepository
+                .findByEmailIgnoreCaseAndStatusInOrderByCreatedAtDesc(
+                        record.getEmail().trim().toLowerCase(Locale.ROOT),
+                        List.of("PAID", "APPROVED"))
+                .stream()
+                .anyMatch(r -> !Objects.equals(r.getId(), record.getId()) && isProPlanCode(r.getPlanCode()));
+
+        if (!otherPaidPro) {
+            planService.downgradeToFree(user);
+            user.setPreferredPlan(null);
+            userRepository.save(user);
+            planService.syncLedger(user);
+        }
+    }
+
+    private boolean isProPlanCode(String planCode) {
+        if (planCode == null) return false;
+        String c = planCode.trim().toUpperCase(Locale.ROOT);
+        return BillingService.PLAN_PRO_MONTHLY.equals(c)
+                || BillingService.PLAN_PRO_YEARLY.equals(c)
+                || BillingService.PLAN_COMPANY_LIFETIME.equals(c);
     }
 
     private void requireOwner(String email) {
