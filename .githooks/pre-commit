@@ -1,0 +1,46 @@
+#!/bin/sh
+# Blocks commits that contain real credentials.
+# Install once:  git config core.hooksPath .githooks
+# Bypass (rare): git commit --no-verify
+
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged" ] && exit 0
+
+fail=0
+
+# 1) Files that must never be committed at all
+for f in $staged; do
+  case "$f" in
+    *application-local.properties|*.env|*.env.local|*space-secrets.env|*-backup.sql|*railway-backup.sql)
+      echo "BLOCKED: $f must never be committed (contains real credentials)."
+      fail=1
+      ;;
+  esac
+done
+
+# 2) Secret-shaped values in the staged content
+patterns='AIza[0-9A-Za-z_-]{30,}|xkeysib-[0-9a-f]{40,}|rzp_live_[0-9A-Za-z]{10,}|sk_live_[0-9A-Za-z]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|mysql://[^:@/[:space:]]+:[^@[:space:]]+@|jdbc:mysql://[^[:space:]]*password=[^[:space:]&]+'
+hits=$(git diff --cached -U0 -- . ':(exclude).githooks/*' | grep -E '^\+' | grep -EIn "$patterns")
+if [ -n "$hits" ]; then
+  echo "BLOCKED: staged changes look like they contain a real secret:"
+  echo "$hits" | head -10
+  fail=1
+fi
+
+# 3) Assigned values that are not ${ENV_VAR} placeholders
+assigned=$(git diff --cached -U0 -- '*.properties' '*.yml' '*.yaml' ':(exclude).githooks/*' \
+  | grep -E '^\+' \
+  | grep -EIn '(password|secret|api[._-]?key|token)[[:space:]]*[:=][[:space:]]*[^$[:space:]"]{8,}' \
+  | grep -vEi 'your-|your_|example|change-me|xxxxx|placeholder|<|\$\{')
+if [ -n "$assigned" ]; then
+  echo "BLOCKED: hardcoded credential in config. Use \${ENV_VAR} instead:"
+  echo "$assigned" | head -10
+  fail=1
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo ""
+  echo "Nothing was committed. Move the value to an environment variable and retry."
+  exit 1
+fi
+exit 0

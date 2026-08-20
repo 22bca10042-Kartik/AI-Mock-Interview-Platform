@@ -45,6 +45,7 @@ public class SecurityConfig {
                         .requestMatchers("/auth/**").permitAll()
                         .requestMatchers("/hello", "/test").permitAll()
                         .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/profile/photo/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/billing/upi/approve").permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())

@@ -16,6 +16,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
@@ -328,9 +329,20 @@ public class UpiBillingService {
         return forceRejectPayment(record);
     }
 
+    /** Placeholder values shipped in config — never accept these as a real secret. */
+    private static final Set<String> PLACEHOLDER_SECRETS =
+            Set.of("interviewai-upi-approve", "change-me-in-render", "change-me");
+
     @Transactional
     public Map<String, Object> approve(String paymentRef, String secret) {
-        if (secret == null || !secret.equals(approveSecret)) {
+        if (approveSecret == null || approveSecret.isBlank()
+                || PLACEHOLDER_SECRETS.contains(approveSecret.trim())) {
+            log.error("PAYMENT_APPROVE_SECRET is not configured - refusing all approve links");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid approve secret");
+        }
+        if (secret == null || !MessageDigest.isEqual(
+                secret.getBytes(StandardCharsets.UTF_8),
+                approveSecret.getBytes(StandardCharsets.UTF_8))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Invalid approve secret");
         }
         return unlockPayment(paymentRef);

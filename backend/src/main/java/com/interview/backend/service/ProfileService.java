@@ -3,10 +3,12 @@ package com.interview.backend.service;
 import com.interview.backend.dto.ChangePasswordRequest;
 import com.interview.backend.dto.UpdateProfileRequest;
 import com.interview.backend.dto.UserResponse;
+import com.interview.backend.entity.ProfilePhoto;
 import com.interview.backend.entity.User;
 import com.interview.backend.repository.InterviewRepository;
 import com.interview.backend.repository.OtpRepository;
 import com.interview.backend.repository.PaymentRecordRepository;
+import com.interview.backend.repository.ProfilePhotoRepository;
 import com.interview.backend.repository.ResumeRepository;
 import com.interview.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,18 +18,25 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
-import java.util.UUID;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
 public class ProfileService {
 
     private static final long MAX_PHOTO_SIZE = 5 * 1024 * 1024;
+
+    /** Avatars are downscaled before storage so a free-tier database stays small. */
+    private static final int MAX_AVATAR_PX = 512;
 
     @Autowired
     private UserRepository userRepository;
@@ -50,8 +59,8 @@ public class ProfileService {
     @Autowired
     private PlanService planService;
 
-    @Value("${app.upload.dir:uploads}")
-    private String uploadDir;
+    @Autowired
+    private ProfilePhotoRepository profilePhotoRepository;
 
     public UserResponse getProfile(String email) {
         User user = findUserByEmail(email);
@@ -112,29 +121,73 @@ public class ProfileService {
         }
 
         User user = findUserByEmail(email);
-        deletePhotoFile(user.getProfilePhotoUrl());
 
-        String extension = getExtension(file.getOriginalFilename(), contentType);
-        Path avatarDir = Paths.get(uploadDir, "avatars");
-        Files.createDirectories(avatarDir);
+        byte[] resized = downscaleToJpeg(file.getBytes());
 
-        String filename = user.getId() + "-" + UUID.randomUUID() + extension;
-        Path target = avatarDir.resolve(filename);
-        Files.copy(file.getInputStream(), target);
+        ProfilePhoto photo = profilePhotoRepository.findByUserId(user.getId())
+                .orElseGet(ProfilePhoto::new);
+        photo.setUserId(user.getId());
+        photo.setContentType("image/jpeg");
+        photo.setData(resized);
+        photo.setUpdatedAt(java.time.LocalDateTime.now());
+        profilePhotoRepository.save(photo);
 
-        String photoUrl = "/uploads/avatars/" + filename;
-        user.setProfilePhotoUrl(photoUrl);
+        // Cache-busting suffix so the browser drops the previous avatar.
+        user.setProfilePhotoUrl("/api/profile/photo/" + user.getId()
+                + "?v=" + photo.getUpdatedAt().toString().hashCode());
         userRepository.save(user);
 
         return UserResponse.from(user);
     }
 
+    @Transactional(readOnly = true)
+    public Optional<ProfilePhoto> findPhoto(Long userId) {
+        return profilePhotoRepository.findByUserId(userId);
+    }
+
+    @Transactional
     public UserResponse removePhoto(String email) throws IOException {
         User user = findUserByEmail(email);
-        deletePhotoFile(user.getProfilePhotoUrl());
+        profilePhotoRepository.deleteByUserId(user.getId());
         user.setProfilePhotoUrl(null);
         userRepository.save(user);
         return UserResponse.from(user);
+    }
+
+    /**
+     * Re-encodes any uploaded image as a bounded JPEG. Also strips EXIF metadata,
+     * which commonly carries GPS coordinates from phone cameras.
+     */
+    private byte[] downscaleToJpeg(byte[] original) throws IOException {
+        BufferedImage source = ImageIO.read(new ByteArrayInputStream(original));
+        if (source == null) {
+            throw new IllegalArgumentException("That file is not a readable image");
+        }
+
+        int width = source.getWidth();
+        int height = source.getHeight();
+        double scale = Math.min(1.0, (double) MAX_AVATAR_PX / Math.max(width, height));
+        int targetW = Math.max(1, (int) Math.round(width * scale));
+        int targetH = Math.max(1, (int) Math.round(height * scale));
+
+        BufferedImage target = new BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = target.createGraphics();
+        try {
+            // Transparent PNGs would otherwise turn black once flattened to JPEG.
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, targetW, targetH);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(source, 0, 0, targetW, targetH, null);
+        } finally {
+            g.dispose();
+        }
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (!ImageIO.write(target, "jpg", out)) {
+            throw new IOException("Could not encode the image");
+        }
+        return out.toByteArray();
     }
 
     public void changePassword(String email, ChangePasswordRequest request) {
@@ -173,11 +226,7 @@ public class ProfileService {
             }
         }
 
-        try {
-            deletePhotoFile(user.getProfilePhotoUrl());
-        } catch (IOException ignored) {
-            // continue deleting account data
-        }
+        profilePhotoRepository.deleteByUserId(user.getId());
 
         // Keep usage ledger so re-registering with same email cannot reset free quotas.
         // Strip Pro from ledger — deleted users cannot reopen the same Pro without paying again.
@@ -217,24 +266,4 @@ public class ProfileService {
         return url;
     }
 
-    private String getExtension(String originalFilename, String contentType) {
-        if (originalFilename != null && originalFilename.contains(".")) {
-            return originalFilename.substring(originalFilename.lastIndexOf('.'));
-        }
-        return switch (contentType) {
-            case "image/png" -> ".png";
-            case "image/gif" -> ".gif";
-            case "image/webp" -> ".webp";
-            default -> ".jpg";
-        };
-    }
-
-    private void deletePhotoFile(String photoUrl) throws IOException {
-        if (photoUrl == null || photoUrl.isBlank()) {
-            return;
-        }
-        String filename = photoUrl.substring(photoUrl.lastIndexOf('/') + 1);
-        Path path = Paths.get(uploadDir, "avatars", filename);
-        Files.deleteIfExists(path);
-    }
 }
