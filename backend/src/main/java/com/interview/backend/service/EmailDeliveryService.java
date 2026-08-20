@@ -17,19 +17,25 @@ import org.springframework.web.client.RestTemplate;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Sends email via Brevo HTTP API (production on Render free tier) or Gmail SMTP (local dev).
- * Render free tier blocks outbound SMTP ports 587/465 — Brevo API uses HTTPS instead.
+ * Sends email over an HTTP API in production and Gmail SMTP locally.
+ *
+ * Render's free tier blocks outbound SMTP (ports 25/465/587), so a mail server is
+ * not reachable from there at all — only HTTPS. Mailjet is tried first, Brevo
+ * second, SMTP last.
  */
 @Service
 public class EmailDeliveryService {
 
     private static final Logger log = LoggerFactory.getLogger(EmailDeliveryService.class);
     private static final String BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+    private static final String MAILJET_API_URL = "https://api.mailjet.com/v3.1/send";
 
     @Autowired
     private JavaMailSender mailSender;
@@ -50,6 +56,18 @@ public class EmailDeliveryService {
     @Value("${brevo.reply-to.email:}")
     private String brevoReplyToEmail;
 
+    @Value("${mailjet.api.key:}")
+    private String mailjetApiKey;
+
+    @Value("${mailjet.secret.key:}")
+    private String mailjetSecretKey;
+
+    @Value("${mailjet.sender.email:}")
+    private String mailjetSenderEmail;
+
+    @Value("${mailjet.sender.name:InterviewAI}")
+    private String mailjetSenderName;
+
     @Value("${spring.mail.username:}")
     private String mailUsername;
 
@@ -57,7 +75,9 @@ public class EmailDeliveryService {
     private String mailPassword;
 
     public void sendPlainText(String to, String subject, String body) {
-        if (useBrevo()) {
+        if (useMailjet()) {
+            sendViaMailjet(to, subject, body);
+        } else if (useBrevo()) {
             sendViaBrevo(to, subject, body);
         } else {
             sendViaSmtp(to, subject, body);
@@ -65,6 +85,15 @@ public class EmailDeliveryService {
     }
 
     public void validateConfiguration() {
+        if (useMailjet()) {
+            if (!StringUtils.hasText(trimmed(mailjetSenderEmail))) {
+                throw new IllegalStateException(
+                        "MAILJET_SENDER_EMAIL is not set. Add the sender address verified in Mailjet."
+                );
+            }
+            return;
+        }
+
         if (useBrevo()) {
             if (!StringUtils.hasText(trimmed(brevoSenderEmail))) {
                 throw new IllegalStateException(
@@ -89,6 +118,63 @@ public class EmailDeliveryService {
 
     private boolean useBrevo() {
         return StringUtils.hasText(trimmed(brevoApiKey));
+    }
+
+    private boolean useMailjet() {
+        return StringUtils.hasText(trimmed(mailjetApiKey))
+                && StringUtils.hasText(trimmed(mailjetSecretKey));
+    }
+
+    private void sendViaMailjet(String to, String subject, String body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        String credentials = trimmed(mailjetApiKey) + ":" + trimmed(mailjetSecretKey);
+        headers.set("Authorization", "Basic " + Base64.getEncoder()
+                .encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
+
+        Map<String, Object> from = new HashMap<>();
+        from.put("Email", trimmed(mailjetSenderEmail));
+        from.put("Name", mailjetSenderName);
+
+        Map<String, String> recipient = new HashMap<>();
+        recipient.put("Email", to);
+
+        Map<String, Object> message = new HashMap<>();
+        message.put("From", from);
+        message.put("To", List.of(recipient));
+        message.put("Subject", subject);
+        message.put("TextPart", body);
+
+        String replyTo = resolveReplyTo();
+        if (StringUtils.hasText(replyTo)) {
+            Map<String, String> reply = new HashMap<>();
+            reply.put("Email", replyTo);
+            message.put("ReplyTo", reply);
+        }
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("Messages", List.of(message));
+
+        try {
+            restTemplate.postForEntity(
+                    MAILJET_API_URL,
+                    new HttpEntity<>(payload, headers),
+                    String.class
+            );
+            log.info("OTP email sent via Mailjet to {}", to);
+        } catch (HttpStatusCodeException e) {
+            // The response body carries the actual reason - log it, because a generic
+            // "could not send" tells nobody anything when this fails in production.
+            log.error("Mailjet API error: {} {}", e.getStatusCode(), e.getResponseBodyAsString());
+            throw new IllegalStateException(
+                    "Failed to send OTP email via Mailjet (" + e.getStatusCode() + "). "
+                            + "Verify MAILJET_API_KEY, MAILJET_SECRET_KEY, and that "
+                            + trimmed(mailjetSenderEmail) + " is a verified sender."
+            );
+        } catch (Exception e) {
+            log.error("Mailjet email failed for {}", to, e);
+            throw new IllegalStateException("Failed to send OTP email via Mailjet.");
+        }
     }
 
     private void sendViaBrevo(String to, String subject, String body) {
