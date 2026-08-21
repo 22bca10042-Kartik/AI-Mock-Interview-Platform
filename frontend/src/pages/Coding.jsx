@@ -39,10 +39,22 @@ import {
 const CODING_SESSION_KEY = "codingInterviewSession";
 const CODING_SESSION_FLAG = "codingRunning";
 
+// Comfortably longer than the backend's own budget for reaching the sandbox.
+const JUDGE_TIMEOUT_MS = 90000;
+
+// Shown whenever the judge could not be reached. Deliberately not a verdict:
+// nothing about the candidate's code has been established.
+const JUDGE_UNAVAILABLE_MESSAGE =
+  "Code execution service temporarily unavailable. Please try again.";
+
 const savedCodingSession = hydrateSession({
   sessionKey: CODING_SESSION_KEY,
   flagKey: CODING_SESSION_FLAG,
-  isValid: (data) => Array.isArray(data.questions) && data.questions.length > 0 && !data.submitted,
+  isValid: (data) =>
+    Array.isArray(data.questions) &&
+    data.questions.length > 0 &&
+    data.questions.every((q) => q && q.id) &&
+    !data.submitted,
 });
 
 const LANGUAGES = [
@@ -53,12 +65,22 @@ const LANGUAGES = [
   { id: "c", label: "C", monaco: "c" }
 ];
 
-const CODE_TEMPLATES = {
-  javascript: `function solve(input) {\n  // Write your solution here\n  \n}\n`,
-  python: `def solve(input_data):\n    # Write your solution here\n    pass\n`,
-  java: `class Solution {\n    public static Object solve(String input) {\n        // Write your solution here\n        return null;\n    }\n}\n`,
-  cpp: `#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n`,
-  c: `#include <stdio.h>\n\nint main() {\n    // Write your solution here\n    return 0;\n}\n`
+// The backend builds a stub for the exact function each problem asks for, so the
+// editor never has to guess a signature or ship a main().
+const starterFor = (problem, lang) => problem?.starterCode?.[lang] ?? "";
+
+const languagesFor = (problem) => {
+  const starters = problem?.starterCode;
+  if (!starters) return LANGUAGES;
+  const available = LANGUAGES.filter((l) => starters[l.id]);
+  return available.length ? available : LANGUAGES;
+};
+
+// Not every problem can be expressed in every language, so moving to one that
+// cannot falls back to a language it can, instead of showing an empty editor.
+const resolveLanguage = (problem, preferred) => {
+  const available = languagesFor(problem);
+  return available.some((l) => l.id === preferred) ? preferred : available[0].id;
 };
 
 function ProblemView({ problem }) {
@@ -106,42 +128,89 @@ function ProblemView({ problem }) {
   );
 }
 
-function TestResults({ results, running }) {
+const VERDICT_HINTS = {
+  "Accepted": "All tests passed.",
+  "Wrong Answer": "The code ran, but returned the wrong result for at least one test.",
+  "Compilation Error": "The code did not compile.",
+  "Runtime Error": "The code crashed while running.",
+  "Time Limit Exceeded": "The code took too long. Look for an infinite loop or a slower approach than needed.",
+  "Memory Limit Exceeded": "The code used more memory than allowed."
+};
+
+function JudgeResults({ result, running, runningLabel }) {
   if (running) {
     return (
       <div className="test-results-panel">
         <div className="test-running">
           <div className="loader" style={{ width: 20, height: 20, margin: 0 }} />
-          Running test cases...
+          {runningLabel}
         </div>
       </div>
     );
   }
-  if (!results || results.length === 0) return null;
+  if (!result) return null;
 
-  const passed = results.filter((r) => r.passed).length;
+  const accepted = result.verdict === "Accepted";
+  const cases = result.cases || [];
 
   return (
     <div className="test-results-panel">
       <div className="test-results-header">
-        <span>Test Results</span>
-        <span className={`test-score ${passed === results.length ? "all-pass" : ""}`}>
-          {passed}/{results.length} passed
+        <span className={`judge-verdict ${accepted ? "accepted" : "rejected"}`}>
+          {accepted ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
+          {result.verdict}
+        </span>
+        <span className={`test-score ${accepted ? "all-pass" : ""}`}>
+          {result.passed}/{result.total} passed
         </span>
       </div>
-      {results.map((tc) => (
-        <div key={tc.id} className={`test-case-row ${tc.passed ? "passed" : "failed"}`}>
+
+      {VERDICT_HINTS[result.verdict] && (
+        <div className="judge-meta">{VERDICT_HINTS[result.verdict]}</div>
+      )}
+
+      {result.compileOutput && (
+        <div className="judge-error-block">
+          <strong>Compiler output</strong>
+          <pre>{result.compileOutput}</pre>
+        </div>
+      )}
+
+      {result.runtimeError && (
+        <div className="judge-error-block">
+          <strong>Runtime error</strong>
+          <pre>{result.runtimeError}</pre>
+        </div>
+      )}
+
+      {cases.map((tc) => (
+        <div key={tc.index} className={`test-case-row ${tc.passed ? "passed" : "failed"}`}>
           <div className="test-case-status">
             {tc.passed ? <CheckCircle2 size={16} /> : <XCircle size={16} />}
-            <span>Test Case {tc.id}{tc.isSample ? " (Sample)" : ""}</span>
+            <span>Test Case {tc.index}{tc.sample ? " (Sample)" : " (Hidden)"}</span>
           </div>
           <div className="test-case-detail">
-            <div><strong>Input:</strong> {tc.input}</div>
-            <div><strong>Expected:</strong> {tc.expectedOutput}</div>
-            <div><strong>Got:</strong> {tc.actualOutput}</div>
+            {tc.sample ? (
+              <>
+                <div><strong>Input:</strong> {tc.input}</div>
+                <div><strong>Expected:</strong> {tc.expected}</div>
+                <div><strong>Got:</strong> {tc.actual ?? "no output"}</div>
+                {tc.error && <div><strong>Error:</strong> {tc.error}</div>}
+              </>
+            ) : (
+              <div>{tc.error || (tc.passed ? "Passed" : "Wrong answer on a hidden test.")}</div>
+            )}
           </div>
         </div>
       ))}
+
+      {(result.time || result.memory) && (
+        <div className="judge-meta">
+          {result.time ? `Time ${result.time}s` : ""}
+          {result.time && result.memory ? " · " : ""}
+          {result.memory ? `Memory ${Math.round(result.memory / 1024)} MB` : ""}
+        </div>
+      )}
     </div>
   );
 }
@@ -164,15 +233,13 @@ function Coding() {
   const [language, setLanguage] = useState(savedCodingSession?.language ?? "javascript");
   const [questions, setQuestions] = useState(savedCodingSession?.questions ?? []);
   const [currentQuestion, setCurrentQuestion] = useState(savedCodingSession?.currentQuestion ?? 0);
-  const [code, setCode] = useState(
-    savedCodingSession?.code ??
-      CODE_TEMPLATES[savedCodingSession?.language ?? "javascript"]
-  );
+  const [code, setCode] = useState(savedCodingSession?.code ?? "");
   const [codes, setCodes] = useState(savedCodingSession?.codes ?? []);
-  const [testResults, setTestResults] = useState(savedCodingSession?.testResults ?? []);
-  const [allTestResults, setAllTestResults] = useState(savedCodingSession?.allTestResults ?? []);
+  const [judgeResult, setJudgeResult] = useState(savedCodingSession?.judgeResult ?? null);
+  const [allJudgeResults, setAllJudgeResults] = useState(savedCodingSession?.allJudgeResults ?? []);
   const [loading, setLoading] = useState(false);
   const [runningTests, setRunningTests] = useState(false);
+  const [runLabel, setRunLabel] = useState("Running sample test cases...");
   const [evaluating, setEvaluating] = useState(savedCodingSession?.evaluating ?? false);
   const [submitted, setSubmitted] = useState(savedCodingSession?.submitted ?? false);
   const [report, setReport] = useState(savedCodingSession?.report ?? "");
@@ -208,8 +275,8 @@ function Coding() {
       currentQuestion,
       code,
       codes,
-      testResults,
-      allTestResults,
+      judgeResult,
+      allJudgeResults,
       submitted,
       evaluating,
       report,
@@ -231,8 +298,8 @@ function Coding() {
     currentQuestion,
     code,
     codes,
-    testResults,
-    allTestResults,
+    judgeResult,
+    allJudgeResults,
     submitted,
     evaluating,
     report,
@@ -311,10 +378,13 @@ function Coding() {
       const list = Array.isArray(parsed) ? parsed : [parsed];
       setQuestions(list);
       setCodes(new Array(list.length).fill(""));
-      setAllTestResults(new Array(list.length).fill(null));
-      setTestResults([]);
+      setAllJudgeResults(new Array(list.length).fill(null));
+      setJudgeResult(null);
       setCurrentQuestion(0);
-      setCode(CODE_TEMPLATES[language]);
+      const first = list[0];
+      const firstLang = resolveLanguage(first, language);
+      setLanguage(firstLang);
+      setCode(starterFor(first, firstLang));
       setSubmitted(false);
       sessionStorage.setItem(CODING_SESSION_FLAG, "true");
     } catch {
@@ -323,49 +393,91 @@ function Coding() {
     setLoading(false);
   };
 
-  const runTests = async () => {
+  /**
+   * Sends the solution to the sandbox. "run" checks the sample cases and shows
+   * everything; "submit" checks every case, and hidden ones come back as pass
+   * or fail only.
+   *
+   * A failure to reach the judge is reported as exactly that. It never becomes a
+   * verdict, so infrastructure trouble can never read as "Wrong Answer".
+   */
+  const judge = async (endpoint, label) => {
     const q = questions[currentQuestion];
     if (!q || !code.trim()) return;
-
-    setRunningTests(true);
-    setTestResults([]);
-    try {
-      const res = await authFetch("/api/coding/run-tests", {
-        method: "POST",
-        body: JSON.stringify({
-          problem: JSON.stringify(q),
-          code,
-          language,
-          testCases: q.testCases || []
-        })
-      });
-      const raw = await res.text();
-      const results = JSON.parse(raw);
-      setTestResults(results);
-
-      const updatedAll = [...allTestResults];
-      updatedAll[currentQuestion] = results;
-      setAllTestResults(updatedAll);
-    } catch {
-      setError("Failed to run test cases.");
+    if (!q.id) {
+      setError(
+        "This question was generated before the code judge was added. Please start a new session."
+      );
+      return;
     }
-    setRunningTests(false);
+
+    setError("");
+    setRunLabel(label);
+    setRunningTests(true);
+    setJudgeResult(null);
+
+    // The backend gives up on the sandbox well before this; the abort is only so a
+    // dropped connection cannot leave the editor spinning forever.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), JUDGE_TIMEOUT_MS);
+
+    try {
+      const res = await authFetch(`/api/coding/${endpoint}`, {
+        method: "POST",
+        body: JSON.stringify({ problemId: q.id, code, language }),
+        signal: controller.signal
+      });
+      if (res.ok) {
+        const result = JSON.parse(await res.text());
+        setJudgeResult(result);
+        const updatedAll = [...allJudgeResults];
+        updatedAll[currentQuestion] = result;
+        setAllJudgeResults(updatedAll);
+      } else if (res.status === 404) {
+        setError(
+          "This question is no longer available — it may have expired. Please start a new session."
+        );
+      } else if (res.status === 502 || res.status === 503 || res.status === 504) {
+        // Either the sandbox is down, or a gateway in front of our own backend
+        // gave up. Either way it is our infrastructure, not the candidate's code.
+        setError(JUDGE_UNAVAILABLE_MESSAGE);
+      } else {
+        const message = await readApiResponse(res);
+        setError(message || JUDGE_UNAVAILABLE_MESSAGE);
+      }
+    } catch (e) {
+      setError(
+        e?.name === "AbortError"
+          ? "The judge took too long to respond. Your code has been kept — please try again."
+          : JUDGE_UNAVAILABLE_MESSAGE
+      );
+    } finally {
+      clearTimeout(timeout);
+      setRunningTests(false);
+    }
   };
+
+  const runCode = () => judge("run", "Running sample test cases...");
+  const submitCode = () => judge("submit", "Running all test cases...");
 
   const goToQuestion = (index) => {
     saveCurrentCode();
+    const lang = resolveLanguage(questions[index], language);
+    setLanguage(lang);
     setCurrentQuestion(index);
-    setCode(codes[index] || CODE_TEMPLATES[language]);
-    setTestResults(allTestResults[index] || []);
+    setCode(codes[index] || starterFor(questions[index], lang));
+    setJudgeResult(allJudgeResults[index] || null);
   };
 
   const nextQuestion = () => {
     saveCurrentCode();
     if (currentQuestion < questions.length - 1) {
       const next = currentQuestion + 1;
+      const lang = resolveLanguage(questions[next], language);
+      setLanguage(lang);
       setCurrentQuestion(next);
-      setCode(codes[next] || CODE_TEMPLATES[language]);
-      setTestResults(allTestResults[next] || []);
+      setCode(codes[next] || starterFor(questions[next], lang));
+      setJudgeResult(allJudgeResults[next] || null);
     }
   };
 
@@ -379,9 +491,9 @@ function Coding() {
 
   const submitSession = async () => {
     const finalCodes = saveCurrentCode();
-    const finalTestResults = [...allTestResults];
-    if (testResults.length > 0) {
-      finalTestResults[currentQuestion] = testResults;
+    const finalTestResults = [...allJudgeResults];
+    if (judgeResult) {
+      finalTestResults[currentQuestion] = judgeResult;
     }
     setSubmitted(true);
     setEvaluating(true);
@@ -416,10 +528,10 @@ function Coding() {
     clearSessionStorage(CODING_SESSION_KEY, CODING_SESSION_FLAG);
     setQuestions([]);
     setCodes([]);
-    setAllTestResults([]);
-    setTestResults([]);
+    setAllJudgeResults([]);
+    setJudgeResult(null);
     setCurrentQuestion(0);
-    setCode(CODE_TEMPLATES[language]);
+    setCode("");
     setReport("");
     setSubmitted(false);
     setEvaluating(false);
@@ -431,12 +543,14 @@ function Coding() {
 
   const handleLanguageChange = (lang) => {
     setLanguage(lang);
-    setCode(CODE_TEMPLATES[lang] || "");
+    setCode(starterFor(questions[currentQuestion], lang));
+    setJudgeResult(null);
   };
 
   const monacoLang = LANGUAGES.find((l) => l.id === language)?.monaco || "javascript";
   const progress = questions.length > 0 ? ((currentQuestion + 1) / questions.length) * 100 : 0;
   const currentProblem = questions[currentQuestion];
+  const availableLanguages = languagesFor(currentProblem);
 
   return (
     <AppLayout wide>
@@ -556,15 +670,26 @@ function Coding() {
                     value={language}
                     onChange={(e) => handleLanguageChange(e.target.value)}
                   >
-                    {LANGUAGES.map((lang) => (
+                    {availableLanguages.map((lang) => (
                       <option key={lang.id} value={lang.id}>{lang.label}</option>
                     ))}
                   </select>
-                  <button type="button" className="btn-secondary btn-sm" onClick={runTests}
+                  <button type="button" className="btn-secondary btn-sm" onClick={runCode}
                     disabled={runningTests || !code.trim()}>
                     <Play size={14} />
-                    Run Tests
+                    Run Code
                   </button>
+                  <button type="button" className="btn-sm" onClick={submitCode}
+                    disabled={runningTests || !code.trim()}>
+                    <Send size={14} />
+                    Submit
+                  </button>
+                  {currentProblem.hiddenTestCount > 0 && (
+                    <span className="judge-hint">
+                      {currentProblem.hiddenTestCount} hidden test
+                      {currentProblem.hiddenTestCount === 1 ? "" : "s"}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -586,7 +711,11 @@ function Coding() {
                 />
               </div>
 
-              <TestResults results={testResults} running={runningTests} />
+              <JudgeResults
+                result={judgeResult}
+                running={runningTests}
+                runningLabel={runLabel}
+              />
 
               <div className="question-buttons" style={{ padding: "1rem 1.25rem" }}>
                 <button type="button" className="btn-secondary" onClick={previousQuestion}

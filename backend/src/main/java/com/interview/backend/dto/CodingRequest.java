@@ -11,12 +11,13 @@ public class CodingRequest {
     private Integer questionCount;
     private String topic;
     private String problem;
+    private Long problemId;
     private String code;
     private String language;
     private List<Map<String, Object>> testCases;
     private List<Map<String, Object>> questions;
     private List<String> codes;
-    private List<List<Map<String, Object>>> allTestResults;
+    private List<Object> allTestResults;
 
     public String getCompany() {
         return company;
@@ -66,6 +67,14 @@ public class CodingRequest {
         this.problem = problem;
     }
 
+    public Long getProblemId() {
+        return problemId;
+    }
+
+    public void setProblemId(Long problemId) {
+        this.problemId = problemId;
+    }
+
     public String getCode() {
         return code;
     }
@@ -106,11 +115,11 @@ public class CodingRequest {
         this.codes = codes;
     }
 
-    public List<List<Map<String, Object>>> getAllTestResults() {
+    public List<Object> getAllTestResults() {
         return allTestResults;
     }
 
-    public void setAllTestResults(List<List<Map<String, Object>>> allTestResults) {
+    public void setAllTestResults(List<Object> allTestResults) {
         this.allTestResults = allTestResults;
     }
 }

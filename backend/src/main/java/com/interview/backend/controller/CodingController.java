@@ -5,6 +5,7 @@ import com.interview.backend.plan.PlanFeature;
 import com.interview.backend.security.AuthHelper;
 import com.interview.backend.service.CodingService;
 import com.interview.backend.service.InterviewHistoryService;
+import com.interview.backend.service.JudgeService;
 import com.interview.backend.service.PlanService;
 import com.interview.backend.util.InterviewInputValidator;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,6 +27,9 @@ public class CodingController {
     @Autowired
     private PlanService planService;
 
+    @Autowired
+    private JudgeService judgeService;
+
     @PostMapping("/generate")
     public String generateQuestions(@RequestBody CodingRequest request) {
         String email = authHelper.requireEmail();
@@ -43,18 +47,32 @@ public class CodingController {
                 company,
                 request.getTopic().trim(),
                 request.getDifficulty() != null ? request.getDifficulty() : "Medium",
-                count
+                count,
+                email
         );
     }
 
-    @PostMapping("/run-tests")
-    public String runTests(@RequestBody CodingRequest request) {
-        authHelper.requireEmail();
-        return codingService.runTestCases(
-                request.getProblem(),
+    /** Run Code: sample test cases only, shown in full. */
+    @PostMapping("/run")
+    public JudgeService.JudgeResult run(@RequestBody CodingRequest request) {
+        String email = authHelper.requireEmail();
+        return judgeService.run(
+                request.getProblemId(),
+                email,
                 request.getCode(),
-                request.getLanguage() != null ? request.getLanguage() : "javascript",
-                request.getTestCases()
+                request.getLanguage()
+        );
+    }
+
+    /** Submit: every test case, including hidden ones, which stay hidden in the reply. */
+    @PostMapping("/submit")
+    public JudgeService.JudgeResult submit(@RequestBody CodingRequest request) {
+        String email = authHelper.requireEmail();
+        return judgeService.submit(
+                request.getProblemId(),
+                email,
+                request.getCode(),
+                request.getLanguage()
         );
     }
 

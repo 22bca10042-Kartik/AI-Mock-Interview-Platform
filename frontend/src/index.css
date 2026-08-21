@@ -2174,6 +2174,54 @@ button:disabled {
   color: var(--color-text);
 }
 
+.judge-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 700;
+}
+
+.judge-verdict.accepted {
+  color: var(--color-success);
+}
+
+.judge-verdict.rejected {
+  color: var(--color-danger);
+}
+
+.judge-hint {
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+  margin-left: auto;
+}
+
+.judge-error-block {
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.8125rem;
+}
+
+.judge-error-block strong {
+  display: block;
+  margin-bottom: 0.375rem;
+  color: var(--color-danger);
+}
+
+.judge-error-block pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.judge-meta {
+  padding: 0.625rem 1.25rem;
+  font-size: 0.75rem;
+  color: var(--color-text-muted);
+}
+
 .coding-problem-content pre {
   background: #0f172a;
   color: #e2e8f0;
