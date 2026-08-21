@@ -14,6 +14,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 
@@ -27,8 +28,13 @@ import java.util.Map;
  * Sends email over an HTTP API in production and Gmail SMTP locally.
  *
  * Render's free tier blocks outbound SMTP (ports 25/465/587), so a mail server is
- * not reachable from there at all — only HTTPS. Mailjet is tried first, Brevo
- * second, SMTP last.
+ * not reachable from there at all — only HTTPS.
+ *
+ * Order is Brevo, then Mailjet, then SMTP. Brevo comes first deliberately: a
+ * provider that accepts a message and silently drops it (which both do when the
+ * sender is unverified) is indistinguishable from success, so the provider known
+ * to deliver must win. Which one is active is logged at startup — without that,
+ * a misrouted email looks exactly like a working one.
  */
 @Service
 public class EmailDeliveryService {
@@ -75,29 +81,47 @@ public class EmailDeliveryService {
     private String mailPassword;
 
     public void sendPlainText(String to, String subject, String body) {
-        if (useMailjet()) {
-            sendViaMailjet(to, subject, body);
-        } else if (useBrevo()) {
+        if (useBrevo()) {
             sendViaBrevo(to, subject, body);
+        } else if (useMailjet()) {
+            sendViaMailjet(to, subject, body);
         } else {
             sendViaSmtp(to, subject, body);
         }
     }
 
-    public void validateConfiguration() {
+    @PostConstruct
+    void logActiveProvider() {
+        log.info("Email provider: {}", activeProvider());
+    }
+
+    private String activeProvider() {
+        if (useBrevo()) {
+            return "Brevo (sender " + trimmed(brevoSenderEmail) + ")";
+        }
         if (useMailjet()) {
-            if (!StringUtils.hasText(trimmed(mailjetSenderEmail))) {
+            return "Mailjet (sender " + trimmed(mailjetSenderEmail) + ")";
+        }
+        if (StringUtils.hasText(trimmed(mailUsername))) {
+            return "Gmail SMTP (" + trimmed(mailUsername) + ") - blocked on Render free tier";
+        }
+        return "NONE CONFIGURED - OTP email will fail";
+    }
+
+    public void validateConfiguration() {
+        if (useBrevo()) {
+            if (!StringUtils.hasText(trimmed(brevoSenderEmail))) {
                 throw new IllegalStateException(
-                        "MAILJET_SENDER_EMAIL is not set. Add the sender address verified in Mailjet."
+                        "BREVO_SENDER_EMAIL is not set on Render. Add your verified sender email."
                 );
             }
             return;
         }
 
-        if (useBrevo()) {
-            if (!StringUtils.hasText(trimmed(brevoSenderEmail))) {
+        if (useMailjet()) {
+            if (!StringUtils.hasText(trimmed(mailjetSenderEmail))) {
                 throw new IllegalStateException(
-                        "BREVO_SENDER_EMAIL is not set on Render. Add your verified sender email."
+                        "MAILJET_SENDER_EMAIL is not set. Add the sender address verified in Mailjet."
                 );
             }
             return;
