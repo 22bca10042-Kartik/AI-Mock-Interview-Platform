@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: interview-ai-pro-api
+    name: interview-ai-api
     runtime: docker
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
