@@ -8,13 +8,13 @@ A mock interview platform I built to practise for placements. You pick a role or
 ## What it does
 
 - **Text practice.** Enter a role (say, "Java backend developer"). Gemini writes the questions, you type answers, and you get a score and feedback for each answer.
-- **Video interview.** The interviewer asks its questions out loud (Gemini TTS). You answer by speaking, and your answer is transcribed. The camera stays on, and there's basic proctoring: switching tabs, leaving the window or exiting fullscreen counts as a warning, and the second warning ends the interview.
+- **Video interview.** The interviewer asks its questions out loud (Google Translate TTS, with Gemini TTS as a backup). You answer by speaking, and your answer is transcribed. The camera stays on, and there's basic proctoring: switching tabs, leaving the window or exiting fullscreen counts as a warning, and the second warning ends the interview.
 - **Coding round.** You get a problem with a Monaco editor and can write in Python, Java, C++, C or JavaScript. Your code runs on Judge0 against the visible examples and against hidden test cases. Hidden inputs never reach the browser, so a solution that hardcodes the sample output fails.
 - **Resume analysis.** Upload a PDF, and it reads the text (PDFBox), points out weak spots and can run an interview based on what's in your resume.
 - **Company packs.** Interviews tuned to a specific company (TCS, Infosys, Amazon, Google and others).
 - **History.** Every interview is saved with its report, so you can see whether you're improving.
 
-There's also sign-up with email OTP or Google, JWT auth, free and Pro plans with usage limits, and a UPI payment flow where I approve payments manually. I didn't want to sign up for a payment gateway for a side project.
+There's also sign-up with email OTP, JWT auth, free and Pro plans with usage limits, and a UPI payment flow where I approve payments manually. I didn't want to sign up for a payment gateway for a side project.
 
 ## Stack
 
@@ -23,7 +23,7 @@ There's also sign-up with email OTP or Google, JWT auth, free and Pro plans with
 | Frontend | React 19, Vite, React Router, Monaco editor |
 | Backend | Java 21, Spring Boot 3.5, Spring Security + JWT, Spring Data JPA |
 | Database | MySQL (in production: TiDB Cloud, which speaks MySQL) |
-| AI | Google Gemini 2.5 Flash for questions and evaluation, Gemini TTS for the voice |
+| AI | Google Gemini 2.5 Flash for questions and evaluation, Google Translate TTS for the voice, with Gemini TTS as a backup |
 | Code execution | Judge0 |
 | Email | Brevo (OTP mails) |
 | Hosting | Vercel (frontend), Render (backend, Docker) |
@@ -63,8 +63,6 @@ You need Java 21, Maven, Node 20+, a MySQL database and a Gemini API key (free f
    npm run dev
    ```
 5. Open http://localhost:5173 and register.
-
-Or run everything with Docker: `GEMINI_API_KEY=your_key docker compose up --build`. The frontend is then at `localhost:3000` and the backend at `localhost:8080`.
 
 Deployment steps are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
